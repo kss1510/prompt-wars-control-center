@@ -159,11 +159,18 @@ export function rosterArrays(rows) {
   return { names: kept.map(r => r.name), roles: kept.map(r => r.role) };
 }
 
+/** Format a min–max team size bound cleanly (single number when min === max, otherwise range). */
+export const formatTeamSize = (min, max) => (min === max ? `${min}` : `${min}–${max}`);
+
+/** Format a team-size count label such as "5 members" or "4–5 members". */
+export const teamSizeLabel = (min, max) => `${formatTeamSize(min, max)} member${min === 1 && max === 1 ? '' : 's'}`;
+
 /** Team-size problems against the configured limits (counting member names). */
 export function teamSizeIssues(teams, min, max) {
+  const needed = formatTeamSize(min, max);
   return teams.map(t => ({ team: t, size: (t.member_names || []).length }))
     .filter(x => x.size < min || x.size > max)
-    .map(x => ({ ...x, message: `${x.team.name} has ${x.size} member${x.size === 1 ? '' : 's'} (needs ${min}–${max}).` }));
+    .map(x => ({ ...x, message: `${x.team.name} has ${x.size} member${x.size === 1 ? '' : 's'} (needs ${needed}).` }));
 }
 
 /** Teams that have no representative account yet. */
@@ -222,7 +229,7 @@ export function readinessChecks({ settings, platforms, teams, memberships, profi
   return [
     { ok: active.length >= ROUNDS.length, label: `At least ${ROUNDS.length} approved AI platforms`,
       detail: `${active.length} active (${active.map(p => p.name).join(', ') || 'none'}). Each team needs a different platform in every round.` },
-    { ok: teams.length > 0 && !sizeIssues.length, label: `Every team has ${settings.team_min_size}–${settings.team_max_size} members`,
+    { ok: teams.length > 0 && !sizeIssues.length, label: `Every team has ${teamSizeLabel(settings.team_min_size, settings.team_max_size)}`,
       detail: teams.length ? (sizeIssues.map(i => i.message).join(' ') || `${teams.length} teams ready.`) : 'No teams yet.' },
     { ok: teams.length > 0 && !noRep.length, label: 'Every team has its representative account',
       detail: teams.length ? (noRep.length ? `Missing: ${noRep.map(t => t.name).join(', ')}.` : 'Each team has the one account that signs in and submits.') : 'No teams yet.' },

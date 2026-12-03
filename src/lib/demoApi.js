@@ -6,6 +6,7 @@ import { simulateJudge, simulateChatbot } from './aiJudge.js';
 import { missingDeliverables, platformChoiceError, scoreError, isRoundAccepting, isRoundClosed, teamSizeIssues, teamsWithoutRepresentative, normalizeNames, memberNamesError, teamRegistrationError, teamRolesError, roundFor } from './rules.js';
 
 const KEY = 'pw-demo-v5'; // v5: teams of 5 with roles (v4: in-app tasks, Round 2 chatbot, simulated AI judge)
+const SESSION_KEY = 'pw-demo-v5-session';
 const now = () => new Date().toISOString();
 const persona = (id, full_name, role) => ({ id, full_name, email: `${id}@demo.local`, role });
 
@@ -45,7 +46,6 @@ function seed() {
 export const DEMO_PERSONAS = () => seed().profiles;
 
 export function createDemoApi(storage = globalThis.localStorage) {
-  let session = null;
   const listeners = new Set();
   const authListeners = new Set();
   const read = () => {
@@ -53,6 +53,14 @@ export function createDemoApi(storage = globalThis.localStorage) {
     return seed();
   };
   let db = read();
+  const readSession = () => {
+    try {
+      const pid = storage?.getItem?.(SESSION_KEY);
+      if (pid && db.profiles.some(p => p.id === pid)) return { user: { id: pid, email: `${pid}@demo.local` } };
+    } catch { /* fall through */ }
+    return null;
+  };
+  let session = readSession();
   const save = () => { try { storage?.setItem(KEY, JSON.stringify(db)); } catch { /* private window */ } listeners.forEach(fn => fn()); };
   const me = () => db.profiles.find(p => p.id === session?.user?.id);
   const role = () => me()?.role;
@@ -82,18 +90,27 @@ export function createDemoApi(storage = globalThis.localStorage) {
   return {
     mode: 'demo',
     personas: () => db.profiles,
-    reset() { db = seed(); save(); },
+    reset() {
+      db = seed();
+      try { storage?.removeItem?.(SESSION_KEY); } catch { /* ignore */ }
+      save();
+    },
     auth: {
       getSession: async () => session,
       onChange: cb => { authListeners.add(cb); return () => authListeners.delete(cb); },
       async signIn(personaId) {
         need(db.profiles.some(p => p.id === personaId), 'Unknown demo persona.');
         session = { user: { id: personaId, email: `${personaId}@demo.local` } };
+        try { storage?.setItem?.(SESSION_KEY, personaId); } catch { /* private window */ }
         authListeners.forEach(fn => fn(session));
         return session;
       },
       signUp: async () => fail('Demo mode uses sample personas instead of accounts.'),
-      async signOut() { session = null; authListeners.forEach(fn => fn(null)); }
+      async signOut() {
+        session = null;
+        try { storage?.removeItem?.(SESSION_KEY); } catch { /* private window */ }
+        authListeners.forEach(fn => fn(null));
+      }
     },
 
     async loadAll() {

@@ -1,8 +1,8 @@
 import React, { useState } from 'react';
 import { MemberChips, RosterEditor, rosterRows, rosterArrays } from '../components/roster.jsx';
-import { teamSizeIssues, teamsWithoutRepresentative, memberNamesError, teamRolesError, toCsv } from '../lib/rules';
+import { teamSizeIssues, teamsWithoutRepresentative, memberNamesError, teamRolesError, teamSizeLabel, toCsv } from '../lib/rules';
 import { PageHead, Stat, Empty, Field, downloadFile } from '../components/ui';
-import { Download, Lock, Pencil, Trash2, Unlock, Upload, UserCheck, Users, X } from 'lucide-react';
+import { DownloadSimple, Lock, LockOpen, PencilSimple, Trash, UploadSimple, UserCheck, Users, X } from '@phosphor-icons/react';
 
 /** One account per team: a representative signs in and submits; everyone is listed by name. */
 export function TeamsPage({ctx}){
@@ -21,12 +21,12 @@ export function TeamsPage({ctx}){
       return names.length?names.map((n,i)=>[t.name,n,i===0?rep?.email||'':'',roles[i]||'']):[[t.name,'',rep?.email||'','']];
     })]));
   }
-  return <><PageHead eyebrow="WORKSPACE / TEAMS" title="Teams" desc={`Teams of ${min}–${max} members. Only one person per team signs up — the representative, who submits for the team.`} actions={<>
-    <button className="button" onClick={exportRoster}><Download size={16}/> Export roster</button>
-    <button className="button" disabled={locked} onClick={()=>ctx.setModal({type:'import'})}><Upload size={16}/> Import roster</button>
-    <button className="button primary" disabled={locked} onClick={()=>ctx.setModal({type:'team'})}><Users size={16}/> Create team</button></>}/>
+  return <><PageHead eyebrow="Workspace · Teams" title="Teams" desc={`Teams of ${teamSizeLabel(min, max)}. Only one person per team signs up — the representative, who submits for the team.`} actions={<>
+    <button className="button" onClick={exportRoster}><DownloadSimple size={16} weight="duotone"/> Export roster</button>
+    <button className="button" disabled={locked} onClick={()=>ctx.setModal({type:'import'})}><UploadSimple size={16} weight="duotone"/> Import roster</button>
+    <button className="button primary" disabled={locked} onClick={()=>ctx.setModal({type:'team'})}><Users size={16} weight="duotone"/> Create team</button></>}/>
     <div className="stats"><Stat label="Teams" value={d.teams.length} foot={issues.length?`${issues.length} need attention`:'All teams complete'} icon={Users}/><Stat label="Participants" value={people} foot="Member names across all teams" icon={Users}/><Stat label="Representative accounts" value={`${d.memberships.length}/${d.teams.length}`} foot={`${free.length} signed-up account(s) not linked`} icon={UserCheck}/>
-      <div className="stat"><div className="stat-top"><span>Team status</span>{locked?<Lock size={18}/>:<Unlock size={18}/>}</div><div className="stat-value">{locked?'Final':'Open'}</div>
+      <div className="stat"><div className="stat-top"><span>Team status</span>{locked?<Lock size={18} weight="duotone"/>:<LockOpen size={18} weight="duotone"/>}</div><div className="stat-value">{locked?'Final':'Open'}</div>
         <button className="button small" disabled={saving} onClick={()=>window.confirm(locked?'Unlock teams? Changes to teams will be allowed again.':'Finalize teams? Teams, members and representatives will be frozen until a host unlocks them.')&&act(()=>api.setTeamsLocked(!locked),locked?'Teams unlocked.':'Teams finalized.')}>{locked?'Unlock teams':'Finalize teams'}</button></div></div>
     {issues.length>0&&<div className="alert info">Before finalizing: {issues.join(' ')}</div>}
     <div className="team-grid">{d.teams.map(t=><TeamCard key={t.id} ctx={ctx} team={t} free={free}/>)}{!d.teams.length&&<Empty text="No teams yet. Create a team or import the roster."/>}</div></>;
@@ -47,20 +47,20 @@ function TeamCard({ctx,team,free}){
   const problem=memberNamesError(draft.names,max)||teamRolesError(draft.names,draft.roles,{required:false});
   const ok=names.length>=min&&names.length<=max&&Boolean(rep);
   return <article className="team-card" data-testid={`team-${team.name}`}>
-    <div className="team-card-head"><span className={`tag ${ok?'':'warn'}`}>{names.length}/{max} MEMBERS</span>
+    <div className="team-card-head"><span className={`tag ${ok?'':'warn'}`}>{names.length}/{max} members</span>
       {renaming?<form className="inline-form" onSubmit={async e=>{e.preventDefault();if(await act(()=>api.renameTeam(team.id,name),'Team renamed.'))setRenaming(false);}}><input aria-label="Team name" value={name} maxLength="60" onChange={e=>setName(e.target.value)}/><button className="button small">Save</button></form>
         :<b>{team.name}</b>}
-      <span className="card-actions"><button className="icon-button" title="Rename team" aria-label={`Rename ${team.name}`} onClick={()=>setRenaming(!renaming)}><Pencil size={14}/></button>
-        <button className="icon-button" title="Delete team" aria-label={`Delete ${team.name}`} disabled={locked||saving} onClick={()=>window.confirm(`Delete ${team.name}? Only teams without submissions can be deleted.`)&&act(()=>api.deleteTeam(team.id),'Team deleted.')}><Trash2 size={14}/></button></span></div>
-    <p className="muted">{d.submissions.filter(s=>s.team_id===team.id&&s.status!=='Rejected').length} submissions{names.length<min||names.length>max?` · needs ${min}–${max} members`:''}</p>
+      <span className="card-actions"><button className="icon-button" title="Rename team" aria-label={`Rename ${team.name}`} onClick={()=>setRenaming(!renaming)}><PencilSimple size={14} weight="duotone"/></button>
+        <button className="icon-button" title="Delete team" aria-label={`Delete ${team.name}`} disabled={locked||saving} onClick={()=>window.confirm(`Delete ${team.name}? Only teams without submissions can be deleted.`)&&act(()=>api.deleteTeam(team.id),'Team deleted.')}><Trash size={14} weight="duotone"/></button></span></div>
+    <p className="muted">{d.submissions.filter(s=>s.team_id===team.id&&s.status!=='Rejected').length} submissions{names.length<min||names.length>max?` · needs ${teamSizeLabel(min,max)}`:''}</p>
 
-    <div className="rubric-label">REPRESENTATIVE ACCOUNT</div>
-    {rep?<div className="member-list"><div><span><UserCheck size={13}/> {rep.full_name||rep.email} <small className="muted">{rep.email}</small></span>
-      <button className="text-button danger" disabled={locked||saving} onClick={()=>act(()=>api.removeMember(team.id,rep.id),'Representative unlinked.')} title="Unlink account" aria-label={`Unlink ${rep.full_name||rep.email}`}><X size={14}/></button></div></div>
+    <div className="rubric-label">Representative account</div>
+    {rep?<div className="member-list"><div><span><UserCheck size={13} weight="duotone"/> {rep.full_name||rep.email} <small className="muted">{rep.email}</small></span>
+      <button className="text-button danger" disabled={locked||saving} onClick={()=>act(()=>api.removeMember(team.id,rep.id),'Representative unlinked.')} title="Unlink account" aria-label={`Unlink ${rep.full_name||rep.email}`}><X size={14} weight="duotone"/></button></div></div>
       :!locked?<Field label="Link representative account"><select defaultValue="" disabled={saving} onChange={e=>{const v=e.target.value;e.target.value='';if(v)act(()=>api.addMember(team.id,v),'Representative linked.');}}><option value="">Choose a signed-up account…</option>{free.map(u=><option key={u.id} value={u.id}>{u.full_name||u.email}{u.full_name?` — ${u.email}`:''}</option>)}</select></Field>
       :<p className="warn-text">No account linked.</p>}
 
-    <div className="rubric-label">MEMBERS</div>
+    <div className="rubric-label">Members</div>
     {editing?<form onSubmit={async e=>{e.preventDefault();if(problem)return;if(await act(()=>api.setMemberNames(team.id,draft.names,draft.roles.some(Boolean)?draft.roles:[]),'Members saved.'))setEditing(false);}}>
         <RosterEditor rows={rows} onChange={setRows} firstLabel="Representative" optionalRoles hint={`${draft.names.length}/${max} members. Roles are optional here; leave them all empty or give everyone one.`}/>
         {problem&&<p className="warn-text" role="alert">{problem}</p>}

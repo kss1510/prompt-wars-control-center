@@ -52,6 +52,7 @@ test('demo mode is clearly labelled and never presented as real event data', asy
   await as(page, 'Demo Host');
   await expect(page.getByRole('status').filter({ hasText: 'DEMO MODE' })).toContainText('Not real event data');
   await expect(page.locator('.footer')).toContainText('demo workspace (not real data)');
+  await page.getByRole('button', { name: /checks passed/i }).click();
   await expect(page.locator('.checklist')).toContainText('6 active (ChatGPT, Gemini, Claude, DeepSeek, Microsoft Copilot, Perplexity)');
 });
 
@@ -571,4 +572,42 @@ test('host sets each round’s task and private judge notes; Round 4 surprise up
 
   await as(page, 'Asha (demo)');
   await expect(roundCard(page, 'AI Survival Dilemma').locator('.update-box')).toContainText('The generator has failed too.');
+});
+
+test('immersive mode button enters fullscreen with letterbox bars, plays reveal, and exits via button or Escape', async ({ page }) => {
+  await as(page, 'Demo Host');
+  const sidebar = page.locator('.sidebar');
+  const enterBtn = sidebar.getByRole('button', { name: 'Enter Immersive Mode' });
+  await expect(enterBtn).toBeVisible();
+
+  // Verify button is placed above the user profile card inside the sidebar footer.
+  const orderOk = await sidebar.locator('.liquid-footer').evaluate((footer) => {
+    const btn = footer.querySelector('.liquid-immersive-btn');
+    const card = footer.querySelector('.liquid-profile-card');
+    return Boolean(btn && card && (btn.compareDocumentPosition(card) & Node.DOCUMENT_POSITION_FOLLOWING));
+  });
+  expect(orderOk).toBe(true);
+
+  await enterBtn.click();
+
+  // Immediately upon entering fullscreen: letterbox bars appear and button switches to Exit Immersive Mode.
+  await expect(sidebar.getByRole('button', { name: 'Exit Immersive Mode' })).toBeVisible();
+  await expect(page.locator('.immersive-bar-top')).toBeVisible();
+  await expect(page.locator('.immersive-bar-bottom')).toBeVisible();
+
+  // After the ~2.6-3.1s reveal + bar retraction, the overlay clears and layout remains active without remounting.
+  await expect(page.locator('.immersive-overlay')).toHaveCount(0, { timeout: 6000 });
+  await expect(page.getByRole('heading', { name: /Welcome/ })).toBeVisible();
+
+  // Clicking Exit Immersive Mode restores normal mode.
+  await sidebar.getByRole('button', { name: 'Exit Immersive Mode' }).click();
+  await expect(sidebar.getByRole('button', { name: 'Enter Immersive Mode' })).toBeVisible();
+  const inFullscreenAfterBtn = await page.evaluate(() => Boolean(document.fullscreenElement));
+  expect(inFullscreenAfterBtn).toBe(false);
+
+  // Re-enter and exit with Escape.
+  await sidebar.getByRole('button', { name: 'Enter Immersive Mode' }).click();
+  await expect(sidebar.getByRole('button', { name: 'Exit Immersive Mode' })).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(sidebar.getByRole('button', { name: 'Enter Immersive Mode' })).toBeVisible();
 });

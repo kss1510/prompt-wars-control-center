@@ -1,0 +1,433 @@
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { LimelightNav } from '../components/ui/LimelightNav';
+import { Stage } from '../components/Stage';
+import { createProjectorAudio } from '../lib/projectorAudio';
+import { openProjectorChannel } from '../lib/projectorChannel';
+import { resolveProjectorState } from '../lib/projectorState';
+import {
+  ClockCountdown,
+  EyeSlash,
+  Heartbeat,
+  MusicNotes,
+  PauseCircle,
+  ProjectorScreenChart,
+  Ranking,
+  Siren,
+  Sparkle,
+  SpeakerHigh,
+  SpeakerSlash,
+  Trophy,
+  Waveform
+} from '@phosphor-icons/react';
+
+const VIEW_MODES = [
+  { id: 'auto', label: 'Auto', Icon: Sparkle },
+  { id: 'timer', label: 'Timer', Icon: ClockCountdown },
+  { id: 'leaderboard', label: 'Leaderboard', Icon: Ranking },
+  { id: 'suspense', label: 'Suspense', Icon: EyeSlash }
+];
+
+function EqualizerBars() {
+  return (
+    <span className="pc-eq" aria-hidden="true">
+      <span className="pc-eq-bar" />
+      <span className="pc-eq-bar" />
+      <span className="pc-eq-bar" />
+    </span>
+  );
+}
+
+export function ProjectorControl({ ctx }) {
+  const { d } = ctx;
+  const channelRef = useRef(null);
+  const localAudioRef = useRef(null);
+  const cueTimerRef = useRef(null);
+  const alertPreviewTimerRef = useRef(null);
+  const prevVolumeRef = useRef(80);
+
+  const [volume, setVolume] = useState(80);
+  const [viewOverride, setViewOverride] = useState('auto');
+  const [projectorState, setProjectorState] = useState(null);
+  const [localBgm, setLocalBgm] = useState(false);
+  const [activeCue, setActiveCue] = useState(null);
+  const [previewAlert, setPreviewAlert] = useState(null);
+  const [audioHint, setAudioHint] = useState('');
+
+  if (!localAudioRef.current) {
+    localAudioRef.current = createProjectorAudio();
+  }
+
+  useEffect(() => {
+    const channel = openProjectorChannel();
+    channelRef.current = channel;
+    if (!channel) return;
+
+    const onMessage = (event) => {
+      const msg = event?.data;
+      if (!msg || typeof msg !== 'object') return;
+      if (msg.type === 'PROJECTOR_STATE') {
+        setProjectorState(msg.state || null);
+        if (msg.state?.connected) {
+          setAudioHint('');
+          setLocalBgm(false);
+          localAudioRef.current?.pauseBgm();
+        }
+        if (typeof msg.state?.volume === 'number') {
+          const pct = Math.round(msg.state.volume * 100);
+          setVolume(pct);
+          if (pct > 0) prevVolumeRef.current = pct;
+        }
+        if (msg.state?.viewOverride) {
+          setViewOverride(msg.state.viewOverride);
+        }
+      } else if (msg.type === 'PROJECTOR_CLOSED') {
+        setProjectorState(null);
+      }
+    };
+
+    channel.addEventListener('message', onMessage);
+    channel.postMessage({ type: 'PING' });
+    const pingTimer = window.setInterval(() => {
+      try { channel.postMessage({ type: 'PING' }); } catch { /* ignore */ }
+    }, 3000);
+
+    return () => {
+      window.clearTimeout(cueTimerRef.current);
+      window.clearTimeout(alertPreviewTimerRef.current);
+      window.clearInterval(pingTimer);
+      channel.removeEventListener('message', onMessage);
+      channel.close();
+      channelRef.current = null;
+      localAudioRef.current?.dispose();
+    };
+  }, []);
+
+  const send = useCallback((payload) => {
+    channelRef.current?.postMessage(payload);
+  }, []);
+
+  const flashCue = useCallback((cue, durationMs = 4500) => {
+    window.clearTimeout(cueTimerRef.current);
+    setActiveCue(cue);
+    cueTimerRef.current = window.setTimeout(() => setActiveCue(null), durationMs);
+  }, []);
+
+  const launchProjector = () => {
+    window.open('/projector', '_blank');
+  };
+
+  const handleVolumeChange = (nextPct) => {
+    const clamped = Math.max(0, Math.min(100, Number(nextPct)));
+    if (clamped > 0) prevVolumeRef.current = clamped;
+    setVolume(clamped);
+    localAudioRef.current?.setVolume(clamped / 100);
+    send({ type: 'SET_VOLUME', volume: clamped / 100 });
+  };
+
+  const handleQuickMuteToggle = () => {
+    if (volume > 0) {
+      prevVolumeRef.current = volume;
+      handleVolumeChange(0);
+    } else {
+      handleVolumeChange(prevVolumeRef.current || 80);
+    }
+  };
+
+  const handleViewOverride = (nextView) => {
+    setViewOverride(nextView);
+    send({ type: 'SET_VIEW', view: nextView });
+  };
+
+  const previewState = useMemo(
+    () => resolveProjectorState({ rounds: d.rounds, submissions: d.submissions, settings: d.settings, viewOverride }),
+    [d.rounds, d.submissions, d.settings, viewOverride]
+  );
+
+  const connected = Boolean(projectorState?.connected);
+  const bgmPlaying = connected ? Boolean(projectorState?.bgmPlaying) : localBgm;
+
+  const STAGE_AUDIO_HINT = 'Open Launch Projector & click Enable Audio on the projector tab to hear stage audio';
+
+  const handleMuteAll = useCallback(() => {
+    window.clearTimeout(cueTimerRef.current);
+    window.clearTimeout(alertPreviewTimerRef.current);
+    setLocalBgm(false);
+    setActiveCue(null);
+    setPreviewAlert(null);
+    setAudioHint('');
+    localAudioRef.current?.muteAll();
+    send({ type: 'MUTE_ALL' });
+  }, [send]);
+
+  const handleToggleBgm = useCallback(() => {
+    send({ type: 'TOGGLE_BGM' });
+    if (!connected) {
+      setAudioHint(STAGE_AUDIO_HINT);
+      localAudioRef.current?.unlock();
+      localAudioRef.current?.setVolume(volume / 100);
+      const next = !localBgm;
+      setLocalBgm(next);
+      if (next) localAudioRef.current?.playBgm();
+      else localAudioRef.current?.pauseBgm();
+    }
+  }, [connected, localBgm, send, volume]);
+
+  const handleTension = useCallback(() => {
+    flashCue('tension', 6000);
+    send({ type: 'PLAY_TENSION' });
+    if (!connected) {
+      setAudioHint(STAGE_AUDIO_HINT);
+      localAudioRef.current?.unlock();
+      localAudioRef.current?.setVolume(volume / 100);
+      localAudioRef.current?.playTension();
+    }
+  }, [connected, flashCue, send, volume]);
+
+  const handleFanfare = useCallback(() => {
+    flashCue('fanfare', 6000);
+    send({ type: 'PLAY_FANFARE' });
+    if (!connected) {
+      setAudioHint(STAGE_AUDIO_HINT);
+      localAudioRef.current?.unlock();
+      localAudioRef.current?.setVolume(volume / 100);
+      localAudioRef.current?.playFanfare();
+    }
+  }, [connected, flashCue, send, volume]);
+
+  const handleRedAlert = useCallback(() => {
+    const twist = ctx.briefFor(4)?.update_text || '';
+    window.clearTimeout(alertPreviewTimerRef.current);
+    setPreviewAlert(twist || 'Check your team portal immediately — a new constraint has been released for Round 4!');
+    alertPreviewTimerRef.current = window.setTimeout(() => setPreviewAlert(null), 8000);
+    send({ type: 'TRIGGER_RED_ALERT', text: twist });
+    if (!connected) {
+      setAudioHint(STAGE_AUDIO_HINT);
+      localAudioRef.current?.unlock();
+      localAudioRef.current?.setVolume(volume / 100);
+      localAudioRef.current?.playSiren();
+    }
+  }, [connected, ctx, send, volume]);
+
+  const handleTestAudio = useCallback(() => {
+    localAudioRef.current?.unlock();
+    localAudioRef.current?.setVolume(volume / 100);
+    localAudioRef.current?.playTestBeep();
+    send({ type: 'TEST_AUDIO' });
+  }, [send, volume]);
+
+  useEffect(() => {
+    const onKeyDown = (event) => {
+      if (event.metaKey || event.ctrlKey || event.altKey) return;
+      const target = event.target;
+      if (
+        target instanceof HTMLElement &&
+        (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.tagName === 'SELECT' || target.isContentEditable)
+      ) {
+        return;
+      }
+      const key = event.key.toLowerCase();
+      if (key === 'm') {
+        event.preventDefault();
+        handleToggleBgm();
+      } else if (key === 't') {
+        event.preventDefault();
+        handleTension();
+      } else if (key === 'w') {
+        event.preventDefault();
+        handleFanfare();
+      } else if (key === 'r') {
+        event.preventDefault();
+        handleRedAlert();
+      } else if (key === 'x') {
+        event.preventDefault();
+        handleMuteAll();
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [handleFanfare, handleMuteAll, handleRedAlert, handleTension, handleToggleBgm]);
+
+  return (
+    <div className="pc-page">
+      <header className="pc-header">
+        <div className="pc-header-title">
+          <h1>Projector control</h1>
+          <span className={`pc-status ${connected ? 'is-live' : ''}`} role="status">
+            <span className="pc-dot" aria-hidden="true" />
+            <span>
+              {connected
+                ? projectorState.audioUnlocked
+                  ? 'Live · Audio ready'
+                  : 'Live · Click display to unlock audio'
+                : 'No display connected'}
+            </span>
+          </span>
+        </div>
+
+        <button type="button" className="pc-btn-primary" onClick={launchProjector}>
+          <ProjectorScreenChart size={17} weight="duotone" />
+          <span>Launch Projector</span>
+        </button>
+      </header>
+
+      <section className="pc-card pc-onair" aria-label="On air status and mode">
+        <div className="pc-onair-bar">
+          <div className="pc-onair-left">
+            <span className="pc-status-strip">
+              <span className={`pc-dot ${connected ? 'is-live' : ''}`} aria-hidden="true" />
+              <span>
+                On air · {viewOverride === 'auto' ? 'Auto' : 'Pinned'}
+                {previewState.hideStandings ? ' · Standings hidden' : ''}
+              </span>
+            </span>
+          </div>
+
+          <LimelightNav
+            items={VIEW_MODES}
+            activeId={viewOverride}
+            onChange={handleViewOverride}
+            ariaLabel="Projector view override"
+          />
+        </div>
+      </section>
+
+      <div className="pc-console-grid">
+        <section className="pc-card pc-audio" aria-label="Audio controls">
+        <div className="pc-section-head">
+          <h2>Audio</h2>
+          <div className="pc-section-actions">
+            <button type="button" className="pc-btn-ghost" onClick={handleTestAudio}>
+              <Waveform size={15} weight="duotone" />
+              <span>Test Audio</span>
+            </button>
+            <button
+              type="button"
+              className="pc-btn-danger-ghost"
+              onClick={handleMuteAll}
+            >
+              <SpeakerSlash size={15} weight="duotone" />
+              <span>Mute All</span>
+            </button>
+          </div>
+        </div>
+
+        {audioHint && !connected && (
+          <div className="pc-audio-hint" role="status">
+            <span>{audioHint}</span>
+          </div>
+        )}
+
+        <div className="pc-audio-grid">
+          <button
+            type="button"
+            className={`pc-tile ${bgmPlaying ? 'is-playing' : ''}`}
+            onClick={handleToggleBgm}
+          >
+            <span className="pc-tile-left">
+              {bgmPlaying ? <PauseCircle size={20} weight="duotone" /> : <MusicNotes size={20} weight="duotone" />}
+              <span className="pc-tile-text">
+                <b>{bgmPlaying ? 'Pause BGM' : 'BGM'}</b>
+                <small>{bgmPlaying ? 'Playing loop' : 'Background music'}</small>
+              </span>
+            </span>
+            <span className="pc-tile-right">
+              {bgmPlaying && <EqualizerBars />}
+              <kbd className="pc-keycap">M</kbd>
+            </span>
+          </button>
+
+          <button
+            type="button"
+            className={`pc-tile ${activeCue === 'tension' ? 'is-playing' : ''}`}
+            onClick={handleTension}
+          >
+            <span className="pc-tile-left">
+              <Heartbeat size={20} weight="duotone" />
+              <span className="pc-tile-text">
+                <b>Tension</b>
+                <small>2-min countdown</small>
+              </span>
+            </span>
+            <span className="pc-tile-right">
+              {activeCue === 'tension' && <EqualizerBars />}
+              <kbd className="pc-keycap">T</kbd>
+            </span>
+          </button>
+
+          <button
+            type="button"
+            className={`pc-tile ${activeCue === 'fanfare' ? 'is-playing' : ''}`}
+            onClick={handleFanfare}
+          >
+            <span className="pc-tile-left">
+              <Trophy size={20} weight="duotone" />
+              <span className="pc-tile-text">
+                <b>Fanfare</b>
+                <small>Winner reveal + confetti</small>
+              </span>
+            </span>
+            <span className="pc-tile-right">
+              {activeCue === 'fanfare' && <EqualizerBars />}
+              <kbd className="pc-keycap">W</kbd>
+            </span>
+          </button>
+        </div>
+
+        <div className="pc-danger-row">
+          <button
+            type="button"
+            className="pc-tile pc-tile-danger"
+            onClick={handleRedAlert}
+          >
+            <span className="pc-tile-left">
+              <Siren size={20} weight="duotone" />
+              <span className="pc-tile-text">
+                <b>Red Alert</b>
+                <small>Siren + pulsing border</small>
+              </span>
+            </span>
+            <span className="pc-tile-right">
+              <kbd className="pc-keycap pc-keycap-danger">R</kbd>
+            </span>
+          </button>
+        </div>
+
+        <div className="pc-master-row">
+          <button
+            type="button"
+            className="pc-mute-icon"
+            onClick={handleQuickMuteToggle}
+            title={volume > 0 ? 'Mute volume' : 'Restore volume'}
+            aria-label={volume > 0 ? 'Mute volume' : 'Restore volume'}
+          >
+            {volume === 0 ? <SpeakerSlash size={17} weight="duotone" /> : <SpeakerHigh size={17} weight="duotone" />}
+          </button>
+          <label htmlFor="projector-volume" className="pc-master-label">
+            Master output
+          </label>
+          <input
+            id="projector-volume"
+            className="pc-fader"
+            type="range"
+            min="0"
+            max="100"
+            value={volume}
+            style={{ '--pc-vol': `${volume}%` }}
+            onChange={(e) => handleVolumeChange(e.target.value)}
+          />
+          <span className="pc-master-pct">{volume}%</span>
+        </div>
+      </section>
+
+        <div className="pc-preview-col" aria-label="Live 16:9 stage monitor preview">
+          <Stage
+            ctx={ctx}
+            previewMode
+            previewViewOverride={viewOverride}
+            previewRedAlert={previewAlert}
+          />
+        </div>
+      </div>
+    </div>
+  );
+}

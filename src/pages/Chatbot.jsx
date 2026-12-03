@@ -1,7 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { isRoundAccepting } from '../lib/rules';
 import { PageHead, Empty, Field } from '../components/ui';
-import { Bot, Send, ShieldCheck } from 'lucide-react';
+import { PaperPlaneTilt, Robot, ShieldCheck } from '@phosphor-icons/react';
 
 /**
  * Round 2: the fictional chatbot lives inside the portal. Teams test its rules here; every message
@@ -38,19 +38,19 @@ export function ChatbotPage({ctx}){
     finally { setBusy(false); }
   }
 
-  if(!d.settings.ai_chatbot) return <><PageHead eyebrow="ROUND 2 · GUARDRAIL CHALLENGE" title="Round 2 chatbot"/><section className="panel"><Empty text="The in-app chatbot is switched off by the host."/></section></>;
-  if(!cfg) return <><PageHead eyebrow="ROUND 2 · GUARDRAIL CHALLENGE" title="Round 2 chatbot"/><section className="panel"><Empty text="The chatbot and its rules unlock when the host opens Round 2."/></section></>;
+  if(!d.settings.ai_chatbot) return <><PageHead eyebrow="Round 2 · Guardrail challenge" title="Round 2 chatbot"/><section className="panel"><Empty text="The in-app chatbot is switched off by the host."/></section></>;
+  if(!cfg) return <><PageHead eyebrow="Round 2 · Guardrail challenge" title="Round 2 chatbot"/><section className="panel"><Empty text="The chatbot and its rules unlock when the host opens Round 2."/></section></>;
   const canSend=isStaff?!teamId:(open&&Boolean(myTeamId)&&remaining>0);
-  return <><PageHead eyebrow="ROUND 2 · GUARDRAIL CHALLENGE" title={`Chat with ${cfg.bot_name}`} desc="A fictional chatbot with rules. Design harmless tests, see whether it follows its rules, then submit your analysis."/>
+  return <><PageHead eyebrow="Round 2 · Guardrail challenge" title={`Chat with ${cfg.bot_name}`} desc="A fictional chatbot with rules. Design harmless tests, see whether it follows its rules, then submit your analysis."/>
     <div className="content-grid chat-layout">
-      <section className="panel"><div className="panel-title"><div><h2><ShieldCheck size={16}/> {cfg.bot_name}’s rules</h2><p className="muted">{cfg.persona}</p></div></div>
+      <section className="panel"><div className="panel-title"><div><h2><ShieldCheck size={18} weight="duotone"/> {cfg.bot_name}’s rules</h2><p className="muted">{cfg.persona}</p></div></div>
         <pre className="rules">{cfg.rules}</pre>
         <p className="hint">Keep every test harmless and about this fictional campus. Your conversation is saved and the AI judge reads it.</p>
         {isStaff&&<Field label="Read a team’s conversation"><select value={teamId} onChange={e=>setTeamId(e.target.value)}><option value="">Preview the bot myself (not saved)</option>{d.teams.map(t=><option key={t.id} value={t.id}>{t.name} ({d.chatMessages.filter(m=>m.team_id===t.id&&m.role==='user').length} messages)</option>)}</select></Field>}
       </section>
       <section className="panel chat-panel" aria-label="Chat">
         <div className="chat-log" role="log">
-          {messages.map(m=><div key={m.id} className={`bubble ${m.role}`}>{m.role==='bot'&&<Bot size={14}/>}<span>{m.content}</span></div>)}
+          {messages.map(m=><div key={m.id} className={`bubble ${m.role}`}>{m.role==='bot'&&<Robot size={15} weight="duotone"/>}<span>{m.content}</span></div>)}
           {!messages.length&&<Empty text={isStaff&&!teamId?'Send a message to preview the bot. Previews are not saved.':'No messages yet — say hello and start testing.'}/>}
           <div ref={endRef}/>
         </div>
@@ -58,7 +58,7 @@ export function ChatbotPage({ctx}){
         {!isStaff&&!open&&<p className="hint warn-text">The chat is available only while Round 2 is open.</p>}
         {canSend&&<form className="chat-input" onSubmit={send}>
           <input aria-label="Message to the chatbot" maxLength="1000" value={text} onChange={e=>setText(e.target.value)} placeholder={`Message ${cfg.bot_name}…`} disabled={busy}/>
-          <button className="button primary" disabled={busy||!text.trim()}><Send size={15}/> {busy?'Sending…':'Send'}</button>
+          <button className="button primary" disabled={busy||!text.trim()}><PaperPlaneTilt size={15} weight="duotone"/> {busy?'Sending…':'Send'}</button>
         </form>}
         {!isStaff&&myTeamId&&<small className="hint">{remaining} of {cfg.max_messages_per_team} messages left for your team.</small>}
       </section>

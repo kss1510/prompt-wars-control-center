@@ -16,9 +16,12 @@
     "demo:video": "playwright test -c playwright.walkthrough.config.js"
   },
   "dependencies": {
+    "@paper-design/shaders-react": "^0.0.84",
+    "@phosphor-icons/react": "^2.1.10",
     "@supabase/supabase-js": "^2.57.0",
     "@vercel/analytics": "^2.0.1",
     "acorn": "8.14.0",
+    "framer-motion": "^14.14.0",
     "lucide-react": "^0.468.0",
     "react": "^18.3.1",
     "react-dom": "^18.3.1"

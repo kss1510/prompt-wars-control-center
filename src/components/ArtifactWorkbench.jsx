@@ -1,8 +1,8 @@
 import React, { useMemo, useState } from 'react';
 import { checkArtifact, previewDocument, MAX_ARTIFACT_CHARS } from '../lib/artifactCheck';
-import { AlertTriangle, CheckCircle2, CircleAlert, Info, Play, Upload } from 'lucide-react';
+import { CheckCircle, Info, Play, UploadSimple, Warning, WarningCircle } from '@phosphor-icons/react';
 
-const ICON = { error: CircleAlert, warning: AlertTriangle, info: Info };
+const ICON = { error: WarningCircle, warning: Warning, info: Info };
 
 /**
  * Round 3 helper: paste or load a single-file HTML app, get plain-language checks, and run it in a
@@ -25,16 +25,16 @@ export function ArtifactWorkbench({value,onChange,readOnly,label='HTML file'}){
   function run(){setChecked(value||'');setPreview(true);setFrameKey(k=>k+1);}
   return <div className="workbench">
     {!readOnly&&<div className="workbench-bar">
-      <label className="button small file-button"><Upload size={14}/> Load .html file<input type="file" accept=".html,.htm,text/html" onChange={load} aria-label="Load HTML file"/></label>
-      <button type="button" className="button small primary" onClick={run} disabled={!value?.trim()}><Play size={14}/> Check &amp; preview</button>
+      <label className="button small file-button"><UploadSimple size={14} weight="duotone"/> Load .html file<input type="file" accept=".html,.htm,text/html" onChange={load} aria-label="Load HTML file"/></label>
+      <button type="button" className="button small primary" onClick={run} disabled={!value?.trim()}><Play size={14} weight="duotone"/> Check &amp; preview</button>
       <small className="muted">{(value||'').length.toLocaleString()} / {MAX_ARTIFACT_CHARS.toLocaleString()} characters</small>
     </div>}
     {!readOnly&&<label className="field"><span>{label}</span><textarea className="code" spellCheck="false" value={value||''} onChange={e=>onChange(e.target.value)} placeholder={'<!DOCTYPE html>\n<html>\n  …paste your single-file app here…\n</html>'}/></label>}
     {result&&<div className={`checker ${result.ok?'ok':'bad'}`} role="status" aria-label="Checker result">
-      <div className="checker-head">{result.ok?<CheckCircle2 size={16}/>:<CircleAlert size={16}/>}<b>Checker:</b> {result.summary}</div>
-      {result.issues.length>0&&<ul>{result.issues.map((i,n)=>{const Icon=ICON[i.level];return <li key={n} className={i.level}><Icon size={14}/><span>{i.line?<b>Line {i.line}: </b>:null}{i.message}</span></li>;})}</ul>}
+      <div className="checker-head">{result.ok?<CheckCircle size={16} weight="duotone"/>:<WarningCircle size={16} weight="duotone"/>}<b>Checker:</b> {result.summary}</div>
+      {result.issues.length>0&&<ul>{result.issues.map((i,n)=>{const Icon=ICON[i.level];return <li key={n} className={i.level}><Icon size={14} weight="duotone"/><span>{i.line?<b>Line {i.line}: </b>:null}{i.message}</span></li>;})}</ul>}
     </div>}
-    {readOnly&&!preview&&<button type="button" className="button small" onClick={()=>{setPreview(true);setFrameKey(k=>k+1);}}><Play size={14}/> Run app preview</button>}
+    {readOnly&&!preview&&<button type="button" className="button small" onClick={()=>{setPreview(true);setFrameKey(k=>k+1);}}><Play size={14} weight="duotone"/> Run app preview</button>}
     {preview&&(readOnly?value:checked)&&<div className="preview-wrap">
       <div className="preview-bar"><span>Live preview (sandboxed{readOnly?'':' — saved data resets on reload'})</span><button type="button" className="text-button" onClick={()=>setFrameKey(k=>k+1)}>Reload</button></div>
       <iframe key={frameKey} title="App preview" className="preview-frame" sandbox="allow-scripts allow-forms allow-modals" referrerPolicy="no-referrer" srcDoc={previewDocument(readOnly?value:checked)}/>

@@ -156,7 +156,10 @@ test('readiness checks flag missing fourth platform, unlocked teams and teams wi
   const repCheck = ready.find(c => c.label === 'Every team has its representative account');
   assert.equal(repCheck.ok, false);
   assert.match(repCheck.detail, /Missing: Orbit/);
-  assert.ok(!ready.find(c => c.label.startsWith('Every team has 5–5 members')).ok, 'teams of 3–4 no longer meet the 5-member rule');
+  assert.ok(!ready.find(c => c.label === 'Every team has 5 members').ok, 'teams of 3–4 no longer meet the 5-member rule');
+  const rangeReady = readinessChecks({ settings: { ...EVENT_DEFAULTS, team_min_size: 4, team_max_size: 5 }, platforms, teams, memberships: [{ team_id: 1, user_id: 'u1' }],
+    profiles: [{ id: 'u1', role: 'student' }, { id: 'j', role: 'judge' }], rounds: ROUNDS });
+  assert.ok(rangeReady.some(c => c.label === 'Every team has 4–5 members'));
   assert.ok(!failed.includes('Tie-break rule confirmed'), 'the confirmed tie-break is part of the defaults');
   assert.ok(checks.find(c => c.label.startsWith('Round durations')).ok);
 });
