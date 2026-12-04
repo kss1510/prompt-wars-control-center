@@ -73,18 +73,22 @@ export function createSupabaseApi(supabase) {
       const [p, teams, memberships, submissions, scores, roundScores, settings, rounds, platforms, selections, briefs, chatConfigRows, chatMessages] = results.map(r => r.data);
       let profiles = [];
       let audit = [];
-      if (['host', 'judge'].includes(p.role)) profiles = await run(supabase.from('profiles').select('id,full_name,email,role').order('full_name'));
+      let teamFlags = [];
+      if (['host', 'judge'].includes(p.role)) {
+        profiles = await run(supabase.from('profiles').select('id,full_name,email,role').order('full_name'));
+        teamFlags = await run(supabase.from('team_flags').select('id,team_id,round_id,reason,flagged_by,created_at').order('created_at', { ascending: false }));
+      }
       if (p.role === 'host') audit = await run(supabase.from('audit_log').select('*').order('created_at', { ascending: false }).limit(200));
       // Judge notes are private (RLS: staff only) - teams simply get an empty list.
       const judgeNotes = ['host', 'judge'].includes(p.role) ? await run(supabase.from('round_judge_notes').select('*').order('round_id')) : [];
       return { profile: p, teams, memberships, submissions, scores, roundScores, settings, rounds, platforms, selections, profiles, audit,
-        briefs, judgeNotes, chatConfig: chatConfigRows?.[0] || null, chatMessages };
+        briefs, judgeNotes, chatConfig: chatConfigRows?.[0] || null, chatMessages, teamFlags };
     },
 
     subscribe(onChange) {
       const channel = supabase.channel('prompt-wars-live');
       for (const table of ['submissions', 'scores', 'teams', 'team_members', 'team_round_platforms', 'rounds', 'ai_platforms', 'event_settings',
-        'round_briefs', 'guardrail_messages', 'guardrail_config']) {
+        'round_briefs', 'guardrail_messages', 'guardrail_config', 'team_flags']) {
         channel.on('postgres_changes', { event: '*', schema: 'public', table }, onChange);
       }
       channel.subscribe();
@@ -137,6 +141,8 @@ export function createSupabaseApi(supabase) {
     aiTest: () => callServer(supabase, '/api/ai-test', {}),
     guardrailChat: message => callServer(supabase, '/api/guardrail-chat', { message }),
     requeueAi: id => run(supabase.rpc('host_requeue_ai', { p_submission: id })),
-    setRole: (userId, role) => run(supabase.rpc('host_set_role', { p_user: userId, p_role: role }))
+    setRole: (userId, role) => run(supabase.rpc('host_set_role', { p_user: userId, p_role: role })),
+    flagTeam: (teamId, roundId, reason) => run(supabase.from('team_flags').insert({ team_id: teamId, round_id: roundId || null, reason: String(reason || '').trim() })),
+    removeTeamFlag: flagId => run(supabase.from('team_flags').delete().eq('id', flagId))
   };
 }

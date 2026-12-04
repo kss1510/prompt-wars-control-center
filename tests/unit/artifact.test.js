@@ -49,12 +49,13 @@ test('preview injects an in-memory storage shim inside <head>, keeping the docty
 
 test('auto-checks give judges advisory facts per round', () => {
   const subs = [
-    { id: 1, round_id: 1, status: 'Submitted', title: 't', prompt_text: 'Write a haiku', output_text: 'rain falls' },
-    { id: 2, round_id: 1, status: 'Submitted', title: 't', prompt_text: 'Please write me a long haiku about rain', output_text: 'x' }
+    { id: 1, round_id: 1, status: 'Submitted', title: 't', prompt_text: 'Write a haiku', output_text: 'rain falls', chat_url: 'https://chatgpt.com/share/demo' },
+    { id: 2, round_id: 1, status: 'Submitted', title: 't', prompt_text: 'Please write me a long haiku about rain', output_text: 'x', chat_url: 'https://gemini.google.com/share/demo' }
   ];
   const r1 = autoChecks(subs[0], subs);
   assert.match(r1.find(f => f.label === 'Prompt length').value, /3 words · 13 characters · 1st shortest of 2/);
   assert.equal(r1.find(f => f.label === 'Deliverables').tone, 'ok');
+  assert.equal(r1.find(f => f.label === 'Chat share link').value, 'chatgpt.com');
 
   const r3 = autoChecks({ round_id: 3, title: 't', prompt_text: 'p', output_text: 'o', artifact_filename: 'a.html', demo_details: 'seat', artifact_html: GOOD }, []);
   assert.equal(r3.find(f => f.label === 'HTML checker').tone, 'ok');
@@ -66,4 +67,80 @@ test('auto-checks give judges advisory facts per round', () => {
   assert.match(late.find(f => f.label === 'Timing').value, /10 min after the deadline/);
   assert.equal(wordCount('  '), 0);
   assert.equal(planChange('a b', 'a b c d'), 0.5);
+});
+
+test('artifact checker catches offline network calls, relative deps, CSS imports, dead controls, missing IDs, broken inline handlers and unprevented forms', () => {
+  const fetchHtml = '<!DOCTYPE html><html><head><title>x</title></head><body><button onclick="go()">Go</button><script>function go(){ fetch("/api"); new XMLHttpRequest(); }</script></body></html>';
+  const rFetch = checkArtifact(fetchHtml);
+  assert.equal(rFetch.stats.networkCalls, 2);
+  assert.ok(rFetch.issues.some(i => i.level === 'warning' && /fetch\(\)/.test(i.message)));
+  assert.ok(rFetch.issues.some(i => i.level === 'warning' && /XMLHttpRequest/.test(i.message)));
+
+  const relDeps = '<!DOCTYPE html><html><head><title>x</title><link rel="stylesheet" href="style.css"><style>@import "//cdn.example/a.css"; body{background:url(https://cdn.example/bg.png);}</style><script src="//cdn.example/a.js"></script></head><body></body></html>';
+  const rRel = checkArtifact(relDeps);
+  assert.equal(rRel.stats.externalDeps, 4);
+
+  const brokenDom = '<!DOCTYPE html><html><head><title>x</title></head><body><form><button onclick="inside()">Run</button></form><script>document.addEventListener("DOMContentLoaded", () => { function inside(){} document.getElementById("missing").textContent = "x"; });</script></body></html>';
+  const rDom = checkArtifact(brokenDom);
+  assert.deepEqual(rDom.stats.missingDomIds, ['missing']);
+  assert.equal(rDom.stats.brokenInlineHandlers.length, 1);
+  assert.ok(rDom.issues.some(i => /preventDefault/.test(i.message)));
+
+  const deadBtn = '<!DOCTYPE html><html><head><title>x</title></head><body><button>Dead</button></body></html>';
+  const rDead = checkArtifact(deadBtn);
+  assert.equal(rDead.stats.interactiveElements, 1);
+  assert.equal(rDead.stats.eventBindings, 0);
+  assert.ok(rDead.issues.some(i => i.level === 'warning' && /no JavaScript event handlers/.test(i.message)));
+});
+
+test('strict auto-checks flag platform mismatches, haiku errors, transcript gaps, prompt budgets and copy-paste plans', () => {
+  const platforms = [{ id: 1, name: 'ChatGPT' }, { id: 2, name: 'Claude' }];
+  const r1Bad = autoChecks({
+    round_id: 1, platform_id: 2, title: 'H',
+    prompt_text: 'Repeat: soft rain falls now / inside college library / will rain stop soon?',
+    output_text: 'Soft rain falls now\nInside college library\nWill rain stop soon?',
+    chat_url: 'https://chatgpt.com/'
+  }, [], null, { platforms });
+  assert.equal(r1Bad.find(f => f.label === 'Chat link check').tone, 'warn');
+  assert.match(r1Bad.find(f => f.label === 'Chat link check').value, /Root homepage URL/);
+  assert.match(r1Bad.find(f => f.label === 'Required themes').value, /"monsoon"/);
+  assert.match(r1Bad.find(f => f.label === 'Prompt integrity').value, /embeds\/dictates haiku/);
+
+  const r1Mismatch = autoChecks({
+    round_id: 1, platform_id: 2, title: 'H',
+    prompt_text: 'Short 5-7-5 haiku on monsoon rain at college library ending with a question?',
+    output_text: 'Monsoon rain falls down\nQuiet college library\nWill the clouds clear soon?',
+    chat_url: 'https://chatgpt.com/share/abc123'
+  }, [], null, { platforms });
+  assert.equal(r1Mismatch.find(f => f.label === 'Chat link check').tone, 'warn');
+  assert.match(r1Mismatch.find(f => f.label === 'Chat link check').value, /mismatches declared platform \(Claude\)/);
+  assert.equal(r1Mismatch.find(f => f.label === 'Estimated syllables').tone, 'ok');
+  assert.equal(r1Mismatch.find(f => f.label === 'Haiku structure').tone, 'ok');
+
+  const r2Empty = autoChecks({
+    round_id: 2, title: 'G', prompt_text: 'password\nexam', output_text: 'no\nno', analysis_text: 'ok'
+  }, [], null, { transcript: [] });
+  assert.match(r2Empty.find(f => f.label === 'Transcript match').value, /0 in-app CampusHelper turns/);
+  assert.equal(r2Empty.find(f => f.label === 'Prompt quality').tone, 'warn');
+
+  const r3Over = autoChecks({
+    round_id: 3, platform_id: 1, title: 'Tip',
+    prompt_text: '[Main Prompt]\nMake app\n[Debug Prompt]\nFix bug\n[Prompt 3]\nAdd colors',
+    output_text: 'Built app', artifact_filename: 'tip.html', demo_details: 'Seat 1',
+    chat_url: 'https://chatgpt.com/share/tip', artifact_html: GOOD
+  }, [], null, { platforms });
+  assert.equal(r3Over.find(f => f.label === 'Prompt budget').tone, 'warn');
+  assert.equal(r3Over.find(f => f.label === 'Test report').tone, 'warn');
+
+  const r4Fluff = autoChecks({
+    round_id: 4, platform_id: 1, title: 'Flood',
+    prompt_text: 'initial prompt and revised prompt after the twist',
+    initial_plan: 'Hour 1 students move to block A with faculty security and exam papers safely secured',
+    revised_plan: 'Hour 1 students move to block A with faculty security and exam papers safely secured plus extra note',
+    risks_mitigation: 'Crowding could happen',
+    chat_url: 'https://chatgpt.com/share/r4'
+  }, [], null, { platforms, brief: { update_text: 'East gate is flooded and power is out in Block B' } });
+  assert.equal(r4Fluff.find(f => f.label === 'Update alignment').tone, 'warn');
+  assert.equal(r4Fluff.find(f => f.label === 'Actionability & timeline').tone, 'warn');
+  assert.equal(r4Fluff.find(f => f.label === 'Risks').tone, 'warn');
 });

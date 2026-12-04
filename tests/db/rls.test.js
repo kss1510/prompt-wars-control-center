@@ -184,8 +184,11 @@ test('round-specific deliverables are enforced for rounds 2, 3 and 4', async () 
   await t.reject(a[0], ...insertSubmission(team, 2, { ...VALID[2], analysis_text: ' ' }), /analysis/);
   await t.reject(a[0], ...insertSubmission(team, 3, { ...VALID[3], artifact_filename: null }), /file name/);
   await t.reject(a[0], ...insertSubmission(team, 3, { ...VALID[3], demo_details: '' }), /local demo details/);
+  await t.reject(a[0], ...insertSubmission(team, 3, { ...VALID[3], chat_url: '' }), /chat share link is required/);
+  await t.reject(a[0], ...insertSubmission(team, 3, { ...VALID[3], chat_url: 'http://localhost:5173' }), /localhost link/);
   await t.reject(a[0], ...insertSubmission(team, 3, { ...VALID[3], evidence_url: 'http://localhost:5173' }), /localhost link/);
   await t.reject(a[0], ...insertSubmission(team, 4, { ...VALID[4], revised_plan: null }), /revised plan/);
+  await t.reject(a[0], ...insertSubmission(team, 4, { ...VALID[4], chat_url: 'not-a-url' }), /http/);
   await t.as(a[0], ...insertSubmission(team, 2));
   await t.as(a[0], ...insertSubmission(team, 3, { ...VALID[3], evidence_url: 'https://drive.example/shot.png' }));
   await t.as(a[0], ...insertSubmission(team, 4));
@@ -452,6 +455,11 @@ test('round tasks are hidden until the round opens; judge notes are never visibl
   assert.equal((await t.as(judge, 'select * from public.round_judge_notes')).length, 4);
   const [r2] = await t.as(judge, 'select notes from public.round_judge_notes where round_id = 2');
   assert.match(r2.notes, /two deliberate weaknesses/, 'Round 2 notes describe the built-in bot for the AI judge');
+  const { DEFAULT_ROUND_TASKS, DEFAULT_JUDGE_NOTES } = await import('../../src/data.js');
+  const allBriefs = await t.as(judge, 'select round_id, brief from public.round_briefs order by round_id');
+  const allNotes = await t.as(judge, 'select round_id, notes from public.round_judge_notes order by round_id');
+  for (const row of allBriefs) assert.equal(row.brief, DEFAULT_ROUND_TASKS[row.round_id], `Round ${row.round_id} seeded brief matches src/data.js`);
+  for (const row of allNotes) assert.equal(row.notes, DEFAULT_JUDGE_NOTES[row.round_id], `Round ${row.round_id} seeded judge notes match src/data.js`);
   await t.as(host, `update public.round_briefs set update_text = 'East gate flooded too', update_released_at = now() where round_id = 4`);
   assert.equal((await t.sql('select update_text from public.round_briefs where round_id = 4'))[0].update_text, 'East gate flooded too');
   assert.equal((await t.as(a[0], `update public.round_briefs set brief = 'hacked' where round_id = 1 returning round_id`)).length, 0);
@@ -543,4 +551,34 @@ test('teams of 5 with the proposal roles: Pilot, two Prompt Crafters, Debugger/V
 
   await t.as(host, 'select public.host_set_teams_locked(true)');
   await t.reject(host, `update public.teams set member_roles = $2 where id = $1`, [id, swapped], /Teams are finalized/);
+});
+
+test('volunteer team flags: staff-only live list, required reason, author or host removal', async () => {
+  const { t, host, judge, a, teamA } = await eventFixture();
+  const judge2 = await t.user('judge', 'Volunteer 2');
+
+  // Anon cannot read/write team flags; students cannot insert or read any team flags.
+  await t.reject(null, 'select * from public.team_flags', [], /permission denied/);
+  await t.reject(a[0], 'insert into public.team_flags (team_id, round_id, reason) values ($1, 1, $2)', [teamA, 'Sneaky'], /Only volunteers, judges and hosts|row-level security/);
+
+  // Short reason is rejected; valid flag from volunteer (judge role) succeeds and records flagged_by.
+  await t.reject(judge, 'insert into public.team_flags (team_id, round_id, reason) values ($1, 1, $2)', [teamA, 'ab'], /at least 3/);
+  const [{ id: f1 }] = await t.as(judge, 'insert into public.team_flags (team_id, round_id, reason) values ($1, 1, $2) returning id', [teamA, 'Switched to Claude tab']);
+  const [{ id: f2 }] = await t.as(judge2, 'insert into public.team_flags (team_id, round_id, reason) values ($1, null, $2) returning id', [teamA, 'Used phone during round']);
+  assert.equal((await t.as(a[0], 'select * from public.team_flags')).length, 0, 'students cannot read team flags');
+
+  const all = await t.as(judge, 'select team_id, round_id, reason, flagged_by from public.team_flags order by id');
+  assert.equal(all.length, 2);
+  assert.deepEqual(all.map(r => [Number(r.team_id), r.round_id, r.reason, r.flagged_by]), [
+    [teamA, 1, 'Switched to Claude tab', judge],
+    [teamA, null, 'Used phone during round', judge2]
+  ]);
+
+  // A volunteer cannot delete another volunteer's flag, but can delete their own; hosts can delete any.
+  const delOther = await t.as(judge, 'delete from public.team_flags where id = $1 returning id', [f2]);
+  assert.equal(delOther.length, 0);
+  const delOwn = await t.as(judge, 'delete from public.team_flags where id = $1 returning id', [f1]);
+  assert.equal(delOwn.length, 1);
+  const delHost = await t.as(host, 'delete from public.team_flags where id = $1 returning id', [f2]);
+  assert.equal(delHost.length, 1);
 });

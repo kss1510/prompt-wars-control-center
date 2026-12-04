@@ -28,6 +28,7 @@ export function createStore(env = process.env) {
       return row?.team_id ?? null;
     },
     getRound: id => one(db.from('rounds').select('*').eq('id', id).maybeSingle()),
+    getPlatforms: () => one(db.from('ai_platforms').select('id, name, is_active')),
     getBrief: id => one(db.from('round_briefs').select('brief, update_text').eq('round_id', id).maybeSingle()),
     getJudgeNotes: id => one(db.from('round_judge_notes').select('notes').eq('round_id', id).maybeSingle()),
     getChatConfig: () => one(db.from('guardrail_config').select('bot_name, persona, rules, max_messages_per_team').eq('id', true).single()),

@@ -39,7 +39,8 @@ function seed() {
     briefs: ROUNDS.map(r => ({ round_id: r.id, brief: DEFAULT_ROUND_TASKS[r.id], update_text: null, update_released_at: null })),
     judgeNotes: ROUNDS.map(r => ({ round_id: r.id, notes: DEFAULT_JUDGE_NOTES[r.id] })),
     chatConfig: { ...DEFAULT_CHATBOT },
-    chatMessages: []
+    chatMessages: [],
+    teamFlags: []
   };
 }
 
@@ -134,7 +135,8 @@ export function createDemoApi(storage = globalThis.localStorage) {
         briefs: db.briefs.filter(b => staff || round(b.round_id)?.status !== 'upcoming'),
         judgeNotes: staff ? db.judgeNotes : [],
         chatConfig: staff || round(2)?.status !== 'upcoming' ? db.chatConfig : null,
-        chatMessages: db.chatMessages.filter(m => staff || m.team_id === myTeam)
+        chatMessages: db.chatMessages.filter(m => staff || m.team_id === myTeam),
+        teamFlags: staff ? (db.teamFlags || []) : []
       });
     },
 
@@ -496,7 +498,11 @@ export function createDemoApi(storage = globalThis.localStorage) {
         save();
         return { status: 'scored' };
       }
-      const result = simulateJudge(s);
+      const result = simulateJudge(s, {
+        platforms: db.platforms,
+        brief: db.briefs.find(b => b.round_id === s.round_id) || null,
+        transcript: s.round_id === 2 ? db.chatMessages.filter(m => m.team_id === s.team_id) : null
+      });
       db.scores = db.scores.filter(x => x.submission_id !== s.id);
       result.points.forEach((p, i) => db.scores.push({ id: ++db.seq, submission_id: s.id, criterion_index: i, points: p,
         feedback: result.reasons[i], scored_by: null, source: 'ai', updated_at: now() }));
@@ -540,6 +546,29 @@ export function createDemoApi(storage = globalThis.localStorage) {
       const p = db.profiles.find(x => x.id === userId);
       audit('profiles', 'UPDATE', { ...p }, { ...p, role: newRole });
       p.role = newRole;
+      save();
+    },
+    async flagTeam(teamId, roundId, reason) {
+      need(isStaff(), 'Only volunteers, judges and hosts can flag a team.');
+      const team = db.teams.find(x => x.id === Number(teamId));
+      need(team, 'Unknown team.');
+      const clean = String(reason || '').trim();
+      need(clean.length >= 3, 'Enter a short reason for the flag (at least 3 characters).');
+      need(clean.length <= 500, 'Keep the flag reason under 500 characters.');
+      const row = { id: ++db.seq, team_id: Number(teamId), round_id: roundId ? Number(roundId) : null, reason: clean, flagged_by: me().id, created_at: now() };
+      (db.teamFlags ||= []).unshift(row);
+      audit('team_flags', 'INSERT', null, row);
+      save();
+    },
+    async removeTeamFlag(flagId) {
+      need(isStaff(), 'Only volunteers, judges and hosts can manage flags.');
+      const list = db.teamFlags || [];
+      const idx = list.findIndex(f => f.id === flagId);
+      need(idx >= 0, 'Flag not found.');
+      const flag = list[idx];
+      need(isHost() || flag.flagged_by === me().id, 'Only a host or the volunteer who logged this flag can remove it.');
+      list.splice(idx, 1);
+      audit('team_flags', 'DELETE', flag, null);
       save();
     }
   };

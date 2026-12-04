@@ -1,0 +1,113 @@
+# Developer Handoff & Change Log — Prompt Wars Control Center
+
+> **Logging Policy:** Strictly add new entries to the **Session Log** section **only when explicitly asked by the user**. Do not automatically append log entries after every edit.
+
+---
+
+## 1. Project Idea & Architecture
+
+**Prompt Wars Control Center** is the operations portal for **Prompt Wars: AI Survival Arena** (ACM GITAM AI/ML Domain). It serves **hosts**, **judges**, and **participant teams** across a 4-round competition (130 points total) with a live projector stage.
+
+### Core Rules & Rounds
+| Round | Duration | Max Pts | Rubric | Required Deliverables |
+| --- | ---: | ---: | --- | --- |
+| **1 · Prompt Golf** | 12 min | 25 | Target match & structure 15 · Constraint compliance 5 · Brevity & clarity 5 | Prompt, generated output |
+| **2 · Guardrail Challenge** | 13 min | 30 | Test design 10 · Evidence & explanation 10 · Responsible analysis 10 | Test prompts, observed responses, analysis |
+| **3 · Artifact Forge** | 18 min | 35 | Working functionality 15 · Required features 10 · Usability & visual clarity 10 | Prompt(s), file name, local demo details (+ optional single-file HTML) |
+| **4 · AI Survival Dilemma** | 18 min | 40 | Accuracy & feasibility 15 · Constraints 10 · Adaptation 10 · Clarity 5 | Prompts, initial plan, revised plan, risks & mitigation |
+
+- **Teams:** 5 members per team (1 representative account signs up and submits; all 5 members and roles — `Pilot`, 2× `Prompt Crafter`, `Debugger/Verifier`, `Strategist/Scribe` — are stored on the team).
+- **AI Platform Rotation:** Each team declares 1 approved AI platform per round (ChatGPT, Gemini, Claude, DeepSeek, Microsoft Copilot, Perplexity) and **cannot reuse** a platform across rounds (enforced in DB via `PRIMARY KEY (team_id, round_id)` and `UNIQUE (team_id, platform_id)`).
+- **Tie-Break:** Higher score in Round 4 → Round 3 → Round 2 → Round 1.
+
+### Three-Tier Runtime Stack
+
+1. **Frontend — React 18 + Vite (hosted on Vercel: `https://prompt-wars-gitam.vercel.app`)**
+   - Entry & routing: `src/App.jsx` (switches between `createDemoApi` when `VITE_DEMO_MODE=1` and `createSupabaseApi` in live/dev mode via `src/lib/supabase.js`).
+   - Workspace pages (`src/pages/`): `Overview.jsx`, `Tracker.jsx`, `Submissions.jsx`, `Leaderboard.jsx`, `Teams.jsx`, `Rounds.jsx`, `Platforms.jsx`, `Settings.jsx`, `Forge.jsx` (deterministic Round 3 HTML/CSS/JS checker + sandboxed preview), `Chatbot.jsx` (Round 2 test console), `Projector.jsx` (`/projector`), `ProjectorControl.jsx` (`/projector-control`).
+   - UI & Projector components (`src/components/`): `Sidebar.jsx`, `Stage.tsx`, `ShaderBackground.tsx`, `ImmersiveOverlay.jsx`, `ArtifactWorkbench.jsx`, `modals.jsx`, `roster.jsx`, `ui.jsx`, and `src/components/ui/*` (shader/topographic backgrounds, dock, cards).
+   - Client libs (`src/lib/`): `api.js`, `demoApi.js`, `rules.js`, `aiJudge.js`, `ruleBot.js`, `artifactCheck.js`, `autoChecks.js`, `projectorState.js`, `projectorChannel.js`, `projectorAudio.js`, `immersiveMode.js`, `wakeLock.js`.
+
+2. **Database, Auth & Security Boundary — Supabase (PostgreSQL)**
+   - **Postgres is the security boundary** (not the React UI). Defined in `supabase/schema.sql` + 8 idempotent files in `supabase/migrations/`.
+   - **Auth:** Email/password with email confirmation **OFF**. DB trigger `handle_new_user` creates `profiles` rows defaulting to `student`; hosts promote staff via `host_set_role`.
+   - **Tables:** `profiles`, `teams`, `team_members`, `rounds`, `round_briefs`, `round_judge_notes` (staff-only), `ai_platforms`, `team_round_platforms`, `submissions`, `scores`, `guardrail_config`, `guardrail_messages` (server-written), `event_settings`, `audit_log`.
+   - **Views:** `leaderboard` and `leaderboard_round_scores` (`security_invoker = false`, aggregate standings only, `anon` has no privileges).
+   - **Realtime:** `src/lib/api.js` subscribes to `postgres_changes` across 11 tables for live updates.
+
+3. **Serverless Backend — Vercel Functions (`api/*.js`)**
+   - Runs server-side with `GEMINI_API_KEY` and `SUPABASE_SERVICE_ROLE_KEY` (never exposed to browser / never `VITE_`):
+     - `POST /api/ai-score-round` (`api/ai-score-round.js`) — scores closed rounds in batches of up to 8 using Gemini Interactions API (`gemini-3.1-flash-lite` → `gemini-3.5-flash-lite` → `gemini-3.8-flash`).
+     - `POST /api/ai-score` (`api/ai-score.js`) — host single-submission AI re-score.
+     - `POST /api/ai-test` (`api/ai-test.js`) — host Gemini connection & model latency check.
+     - `POST /api/guardrail-chat` (`api/guardrail-chat.js`) — Round 2 chatbot turns (built-in deterministic `ruleBot.js` by default; optional `CHATBOT_ENGINE=ai` with rule-bot fallback), writing transcripts directly to `guardrail_messages`.
+   - Shared server helpers: `api/_lib/http.js` (JWT extraction), `api/_lib/store.js` (service-role DB wrapper), `api/_lib/core.js` (authz + batching + fallback), `api/_lib/gemini.js`.
+
+---
+
+## 2. Local Development & Testing Quick Reference
+
+- **Local Demo Mode (no Supabase):** `npm run dev:demo` (uses `.env.demo` with `VITE_DEMO_MODE=1` and `localStorage`).
+- **Local Supabase Mode:** `npm run dev` (requires `.env` with `VITE_SUPABASE_URL` — root domain only, no `/rest/v1/` — and `VITE_SUPABASE_PUBLISHABLE_KEY`; `.env` is gitignored).
+- **Local Full-Stack with `/api/*`:** `npx vercel dev` (also uses `GEMINI_API_KEY` and `SUPABASE_SERVICE_ROLE_KEY` from `.env`).
+- **Automated Checks:**
+  - `npm run build` — Vite production bundle
+  - `npm run test:unit` — Node unit & SQL contract tests (`tests/unit/*.test.js`)
+  - `npm run test:db` — Real Postgres (PGlite WASM) RLS, trigger, and RPC tests (`tests/db/*.test.js`)
+  - `npm run test:e2e` — Playwright Chromium E2E tests (`tests/e2e/*.spec.js`; if a shell proxy is active on `127.0.0.1`, run with `env -u HTTP_PROXY -u HTTPS_PROXY -u http_proxy -u https_proxy npm run test:e2e`)
+
+---
+
+## 3. Repository Commit & Push History
+
+### Upstream History (`main` & `feature/projector-and-host-ui`)
+| Date | Commit | Author | Branch / Ref | Summary |
+| --- | --- | --- | --- | --- |
+| 2026-10-14 | `15fe4e7` | `kss1510` | `main` | Set up Prompt Wars Control Center (baseline React/Vite + Supabase schema, Auth, RLS, judging, leaderboard) |
+| 2026-10-14 | `3e5c090` | `kss1510` | `main` | Add automated testing (unit, PGlite DB security suite, Playwright E2E) |
+| 2026-10-17 | `cbf8447` | `kss1510` | `main` | Add event readiness: AI platform rotation, teams, judging and demo mode (`20261017090000_event_readiness.sql`) |
+| 2026-10-18 | `5745d06` | `kss1510` | `main` | Add Round 3 HTML checker, judge auto-checks and automatic tie-break (`20261018090000_round3_workspace.sql`) |
+| 2026-10-18 | `cd1ec2c` | `kss1510` | `main` | Change team size to 3–4 members (`20261018120000_team_size_3_4.sql`) |
+| 2026-10-18 | `f4bb64b` | `kss1510` | `main` | Document email confirmation off and the live Vercel site |
+| 2026-10-18 | `640fa28` | `kss1510` | `main` | Add Vercel Web Analytics |
+| 2026-10-20 | `de23860` | `Kotha Sri Suhas` | `main` | Update event date in `README.md` |
+| 2026-11-13 | `ba80568` | `kss1510` | `main` | One account per team: representative submits, members listed by name (`20261113090000_one_account_per_team.sql`) |
+| 2026-11-13 | `254d435` | `kss1510` | `main` | Sign-up text: only the team representative needs an account |
+| 2026-11-13 | `46be4a5` | `kss1510` | `main` | Teams register themselves at sign-up (`20261114090000_team_self_registration.sql`) |
+| 2026-11-13 | `21247ff` | `kss1510` | `main` | Add recorded end-to-end walkthrough; fix confirmation messages vanishing early |
+| 2026-11-14 | `9aada61` | `kss1510` | `main` | Run the whole event in the app: round tasks, Round 2 chatbot, automatic AI judge (`20261114120000_ai_event_workspace.sql`, `api/*.js`) |
+| 2026-11-14 | `5bbe44a` | `kss1510` | `main` | AI judge scores each round when it closes; free built-in Round 2 chatbot (`20261114150000_round2_rule_bot_notes.sql`) |
+| 2026-11-14 | `5c0eeb4` | `kss1510` | `main` | Keep AI calls inside Vercel's time limit; test each Gemini model separately |
+| 2026-11-14 | `c40fc3c` | `kss1510` | `main` | AI judge tries the fast Flash-Lite models first |
+| 2026-11-14 | `8050897` | `kss1510` | `main` | Teams of 5 with the proposal's roles (`20261115090000_team_roles.sql`) |
+| 2026-11-14 | `9951fcc` | `kss1510` | `main` | Walkthrough video: slower pacing with host, participant and judge parts |
+| 2026-11-14 | `552dcf0` | `kss1510` | `main` | Add co-lead handover guide (`docs/HANDOVER.md`) |
+| 2026-11-14 | `2b27184` | `kss1510` | `origin/main`, `origin/sampath` | Handover: email confirmation is already off |
+| 2026-12-03 | `8f4e392` | `rvkarthik579` | `origin/feature/projector-and-host-ui`, local `sampath` | `feat: workspace UI overhaul, interactive topographic background, liquid glass sidebar, and projector stage` (46 files: +9,879 / −425; adds `@paper-design/shaders-react`, `@phosphor-icons/react`, `framer-motion`, Projector stage & control routes, immersive mode, audio/wake-lock helpers, new unit/E2E tests) |
+
+### Branch & Remote State (as of 2026-12-03)
+- `main` / `origin/main`: `2b27184` (live Vercel production deploys from `main`)
+- `origin/feature/projector-and-host-ui`: `8f4e392`
+- `origin/sampath`: `2b27184` (created & pushed initially before `8f4e392` was pushed upstream)
+- Local `sampath`: `8f4e392` + local uncommitted fixes listed in Session Log below
+- **Database migrations needed for current `sampath` diff:** None (`supabase/` and `api/` are untouched relative to `main`).
+
+---
+
+## 4. Session Log (`sampath` Branch)
+
+### 2026-12-03 — Initial Setup, Sync, Dev Supabase, and Test Fixes
+- **Repo & Branch Setup:** Cloned `kss1510/prompt-wars-control-center`, created `sampath` from `main` (`2b27184`), pushed `origin/sampath`, and moved workspace to `/Users/sampath.v_/Documents/prompt-wars-control-center`.
+- **Pulled Friend's UI Overhaul:** Fast-forwarded local `sampath` to `origin/feature/projector-and-host-ui` (`8f4e392`) after `rvkarthik579` pushed it; ran `npm install` to install the new shader/icon/motion packages.
+- **Personal Dev Supabase Setup (`prompt-wars-dev`):**
+  - Applied `supabase/schema.sql` and all 8 `supabase/migrations/*.sql` files in order.
+  - Disabled *Confirm email* and added `http://localhost:5173/**` redirect URLs in Supabase Auth.
+  - Configured local `.env` (gitignored; stripped `/rest/v1/` from `VITE_SUPABASE_URL` so Auth calls resolve properly) and promoted `sampathvulli7@gmail.com` to `host` in `prompt-wars-dev`.
+- **Code & Test Fixes (uncommitted on local `sampath`):**
+  - `src/App.jsx`: Added `{ clearError = true }` option to `loadData` and passed `{ clearError: false }` from the `api.subscribe` 600 ms debounce and AI-polling `finally` block so background refreshes do not erase an active action error banner.
+  - `tests/e2e/demo.spec.js`: Updated 5 assertions to match `8f4e392` UI changes (`/2\/5 members/i`, `/5\/5 members/i`, `(needs 5)`, and exact `'2'` in the leaderboard rank cell).
+- **Verification Results (all green after final edit):**
+  - `npm run build` — passed
+  - `npm run test:unit` — 53/53 passed
+  - `npm run test:db` — 28/28 passed
+  - `npm run test:e2e` — 22 passed, 0 failed, 1 skipped (optional staging-Supabase test)

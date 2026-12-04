@@ -18,22 +18,27 @@ test('every round lists its required deliverables and the overall maximum is 130
   assert.equal(ROUNDS.reduce((n, r) => n + r.max, 0), 130);
   const required = Object.fromEntries(ROUNDS.map(r => [r.id, r.fields.filter(f => f.required).map(f => f.key)]));
   assert.deepEqual(required, {
-    1: ['prompt_text', 'output_text'],
+    1: ['prompt_text', 'output_text', 'chat_url'],
     2: ['prompt_text', 'output_text', 'analysis_text'],
-    3: ['prompt_text', 'output_text', 'artifact_filename', 'demo_details'],
-    4: ['prompt_text', 'initial_plan', 'revised_plan', 'risks_mitigation']
+    3: ['prompt_text', 'output_text', 'artifact_filename', 'demo_details', 'chat_url'],
+    4: ['prompt_text', 'initial_plan', 'revised_plan', 'risks_mitigation', 'chat_url']
   });
 });
 
-test('missingDeliverables reports per-round gaps and rejects localhost evidence links', () => {
-  assert.deepEqual(missingDeliverables(1, { title: 't', prompt_text: 'p', output_text: 'o' }), []);
-  assert.equal(missingDeliverables(4, { title: 't', prompt_text: 'p', initial_plan: 'i' }).length, 2);
-  const forge = { title: 't', prompt_text: 'p', output_text: 'o', artifact_filename: 'a.html', demo_details: 'seat 3' };
+test('missingDeliverables reports per-round gaps and rejects localhost evidence or chat links', () => {
+  const chat_url = 'https://chatgpt.com/share/demo-123';
+  assert.deepEqual(missingDeliverables(1, { title: 't', prompt_text: 'p', output_text: 'o', chat_url }), []);
+  assert.match(missingDeliverables(1, { title: 't', prompt_text: 'p', output_text: 'o' })[0], /chat share link/);
+  assert.match(missingDeliverables(1, { title: 't', prompt_text: 'p', output_text: 'o', chat_url: 'http://localhost:3000/c' })[0], /localhost link/);
+  assert.match(missingDeliverables(1, { title: 't', prompt_text: 'p', output_text: 'o', chat_url: 'chatgpt.com/share/x' })[0], /http/);
+  assert.equal(missingDeliverables(4, { title: 't', prompt_text: 'p', initial_plan: 'i' }).length, 3);
+  const forge = { title: 't', prompt_text: 'p', output_text: 'o', artifact_filename: 'a.html', demo_details: 'seat 3', chat_url };
   assert.deepEqual(missingDeliverables(3, forge), []);
   assert.match(missingDeliverables(3, { ...forge, evidence_url: 'http://localhost:5500' })[0], /localhost link/);
   assert.match(missingDeliverables(3, { ...forge, evidence_url: 'http://127.0.0.1/x' })[0], /localhost link/);
   assert.match(missingDeliverables(3, { ...forge, evidence_url: 'drive/shot.png' })[0], /http/);
   assert.match(missingDeliverables(2, { title: ' ', prompt_text: 'p', output_text: 'o', analysis_text: 'a' })[0], /title/);
+  assert.deepEqual(missingDeliverables(2, { title: 't', prompt_text: 'p', output_text: 'o', analysis_text: 'a' }), []);
 });
 
 test('distinct platform selections across four rounds are accepted', () => {
@@ -202,4 +207,15 @@ test('team roles follow the approved proposal: Pilot, two Prompt Crafters, Debug
     { names: ['Asha', 'Bilal'], roles: ['Pilot', 'Prompt Crafter'] });
   assert.match(teamRegistrationError({ teamName: 'Comet', names: five, roles: [], min: 5, max: 5 }), /Choose a role/);
   assert.equal(teamRegistrationError({ teamName: 'Comet', names: five, roles: DEFAULT_ROLE_ORDER, min: 5, max: 5 }), null);
+});
+
+test('canViewRubric hides rubrics from teams until the round closes, while staff always see them', async () => {
+  const { canViewRubric } = await import('../../src/lib/rules.js');
+  const future = new Date(Date.now() + 60_000).toISOString();
+  const past = new Date(Date.now() - 60_000).toISOString();
+  assert.equal(canViewRubric({ status: 'upcoming', closes_at: null }, false), false);
+  assert.equal(canViewRubric({ status: 'open', closes_at: future }, false), false);
+  assert.equal(canViewRubric({ status: 'open', closes_at: past }, false), true);
+  assert.equal(canViewRubric({ status: 'closed', closes_at: future }, false), true);
+  assert.equal(canViewRubric({ status: 'upcoming', closes_at: null }, true), true);
 });

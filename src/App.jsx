@@ -18,6 +18,7 @@ import { PlatformsPage } from './pages/Platforms';
 import { SettingsPage } from './pages/Settings';
 import { ForgePage } from './pages/Forge';
 import { ChatbotPage } from './pages/Chatbot';
+import { MonitorPage } from './pages/Monitor';
 import { Projector } from './pages/Projector';
 import { ProjectorControl } from './pages/ProjectorControl';
 import { TopographicLines } from './components/ui/topographic-lines';
@@ -32,6 +33,7 @@ import {
   ClipboardText,
   Code,
   Cpu,
+  Flag,
   GearSix,
   GridFour,
   MagicWand,
@@ -48,6 +50,7 @@ const api = demoMode ? createDemoApi() : configured ? createSupabaseApi(supabase
 const NAV = [
   { id: 'overview', label: 'Overview', icon: SquaresFour, group: 'Live' },
   { id: 'tracker', label: 'Round tracker', icon: GridFour, staff: true, group: 'Live' },
+  { id: 'monitor', label: 'Team monitor', icon: Flag, staff: true, group: 'Live' },
   { id: 'submissions', label: 'Submissions', icon: ClipboardText, staff: true, group: 'Live' },
   { id: 'leaderboard', label: 'Leaderboard', icon: Trophy, group: 'Live' },
   { id: 'teams', label: 'Teams', icon: Users, host: true, group: 'Setup' },
@@ -58,7 +61,7 @@ const NAV = [
   { id: 'forge', label: 'Round 3 checker', icon: Code, group: 'Tools' },
   { id: 'projector-control', label: 'Projector control', icon: ProjectorScreenChart, staff: true, group: 'Tools' }
 ];
-const EMPTY = { teams: [], memberships: [], submissions: [], scores: [], roundScores: [], settings: EVENT_DEFAULTS, rounds: [], platforms: [], selections: [], profiles: [], audit: [], briefs: [], judgeNotes: [], chatConfig: null, chatMessages: [] };
+const EMPTY = { teams: [], memberships: [], submissions: [], scores: [], roundScores: [], settings: EVENT_DEFAULTS, rounds: [], platforms: [], selections: [], profiles: [], audit: [], briefs: [], judgeNotes: [], chatConfig: null, chatMessages: [], teamFlags: [] };
 
 export default function App() {
   const [session, setSession] = useState(null);
@@ -105,10 +108,10 @@ export default function App() {
   const say = msg => { window.clearTimeout(noticeTimer.current); setNotice(msg); noticeTimer.current = window.setTimeout(() => setNotice(''), 4000); };
   const fail = err => { console.error(err); setError(err?.message || String(err)); };
 
-  const loadData = useCallback(async () => {
+  const loadData = useCallback(async ({ clearError = true } = {}) => {
     if (!api || !session?.user) return;
     setLoading(true);
-    try { setD(await api.loadAll(session.user)); setError(''); }
+    try { setD(await api.loadAll(session.user)); if (clearError) setError(''); }
     catch (e) { fail(e); }
     finally { setLoading(false); }
   }, [session?.user?.id]);
@@ -123,7 +126,7 @@ export default function App() {
   useEffect(() => {
     if (!session) return;
     let timer = null;
-    const stop = api.subscribe(() => { clearTimeout(timer); timer = setTimeout(() => loadData(), 600); });
+    const stop = api.subscribe(() => { clearTimeout(timer); timer = setTimeout(() => loadData({ clearError: false }), 600); });
     return () => { clearTimeout(timer); stop(); };
   }, [session?.user?.id, loadData]);
 
@@ -161,7 +164,7 @@ export default function App() {
             await new Promise(ok => setTimeout(ok, 4000));
           }
         }
-      } finally { aiRunning.current = false; loadData(); }
+      } finally { aiRunning.current = false; loadData({ clearError: false }); }
     };
     const timer = setInterval(tick, 20000);
     tick();
@@ -281,6 +284,7 @@ export default function App() {
         {notice && <div className="alert success" role="status"><CheckCircle size={17} weight="duotone" />{notice}</div>}
         {currentPage === 'overview' && <Overview ctx={ctx} />}
         {currentPage === 'tracker' && <Tracker ctx={ctx} />}
+        {currentPage === 'monitor' && isStaff && <MonitorPage ctx={ctx} />}
         {currentPage === 'submissions' && <Submissions ctx={ctx} />}
         {currentPage === 'leaderboard' && <Leaderboard ctx={ctx} />}
         {currentPage === 'teams' && <TeamsPage ctx={ctx} />}

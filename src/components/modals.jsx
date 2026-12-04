@@ -1,7 +1,7 @@
 import React, { useMemo, useState } from 'react';
 import { RosterEditor, rosterRows, rosterArrays } from './roster.jsx';
 import { ROUNDS } from '../data';
-import { missingDeliverables, platformOptions, scoreError, isRoundAccepting, isRoundClosed, roundFor, parseRosterCsv, memberNamesError, teamRolesError, teamSizeLabel } from '../lib/rules';
+import { canViewRubric, missingDeliverables, platformOptions, scoreError, isRoundAccepting, isRoundClosed, roundFor, parseRosterCsv, memberNamesError, teamRolesError, teamSizeLabel } from '../lib/rules';
 import { autoChecks } from '../lib/autoChecks';
 import { Field, Modal, RoundState, StatusBadge, fmtDate } from './ui';
 import { ArtifactWorkbench } from './ArtifactWorkbench';
@@ -33,7 +33,7 @@ export function PlatformPicker({ctx,teamId,roundId,compact}){
 }
 
 export function SubmissionModal({ctx,roundId:initialRound,teamId:initialTeam,submissionId,close}){
-  const {d,api,act,saving,isHost}=ctx;
+  const {d,api,act,saving,isHost,isStaff}=ctx;
   const existing=d.submissions.find(s=>s.id===submissionId);
   const [roundId,setRoundId]=useState(existing?.round_id??initialRound??1);
   const [teamId,setTeamId]=useState(existing?.team_id??initialTeam??ctx.myTeamId??d.teams[0]?.id);
@@ -41,6 +41,7 @@ export function SubmissionModal({ctx,roundId:initialRound,teamId:initialTeam,sub
   const [problems,setProblems]=useState([]);
   const round=roundFor(roundId);
   const live=ctx.roundRow(roundId);
+  const showRubric=canViewRubric(live,isStaff);
   const declared=d.selections.find(s=>s.team_id===teamId&&s.round_id===roundId);
   const accepting=isHost||isRoundAccepting(live);
   const set=(k,v)=>setForm(f=>({...f,[k]:v}));
@@ -70,7 +71,7 @@ export function SubmissionModal({ctx,roundId:initialRound,teamId:initialTeam,sub
       {round.responsible&&<p className="hint"><Warning size={13} weight="duotone"/> {round.responsible}</p>}
       {round.localDemo&&<div className="alert info"><Laptop size={16} weight="duotone"/> <span><b>Local demo rule:</b> {round.localDemo}</span></div>}
       <div className="rubric-label">Required deliverables</div><ul className="deliverables">{round.fields.filter(f=>f.required).map(f=><li key={f.key}>{f.label}</li>)}<li>A declared AI platform not used by your team in any other round</li></ul>
-      <div className="rubric-label">Judging · Max {round.max} points</div><p className="muted">{round.criteria.map(c=>`${c.name} (${c.max})`).join(' · ')}</p>
+      <div className="rubric-label">Judging · Max {round.max} points</div><p className="muted">{showRubric?round.criteria.map(c=>`${c.name} (${c.max})`).join(' · '):'Rubric criteria are hidden until this round ends.'}</p>
     </div>
     {task?.brief&&<div className="task-box"><div className="rubric-label">Your task</div><p>{task.brief}</p>{roundId===4&&task.update_text&&<div className="update-box"><b>Surprise update:</b> {task.update_text}</div>}</div>}
     {d.settings.ai_judging&&<p className="hint"><Robot size={13} weight="duotone"/> The AI judge scores every team together when the round closes. You can edit your submission until then.</p>}
@@ -93,6 +94,7 @@ export function ReviewModal({ctx,submissionId,close}){
   const s=d.submissions.find(x=>x.id===submissionId);
   const round=roundFor(s?.round_id);
   const current=s?ctx.scoresFor(s.id):[];
+  const teamFlags=s?(d.teamFlags||[]).filter(f=>f.team_id===s.team_id):[];
   const [points,setPoints]=useState(()=>round?round.criteria.map((_,i)=>current.find(x=>x.criterion_index===i)?.points??''):[]);
   const [feedback,setFeedback]=useState(current[0]?.feedback||'');
   const [scoreProblem,setScoreProblem]=useState('');
@@ -112,8 +114,9 @@ export function ReviewModal({ctx,submissionId,close}){
     <div className="review-meta"><span><b>{ctx.teamName(s.team_id)}</b></span><span>Round {s.round_id} · {round.name}</span><span>AI platform: <b>{ctx.platformName(s.platform_id)}</b> <small className="muted">(team-declared)</small></span><StatusBadge status={s.status}/><span className="muted">Submitted {fmtDate(s.created_at)}{isStaff?` by ${ctx.personName(s.submitted_by)}`:''}</span></div>
     {s.status==='Rejected'&&<div className="alert error">Rejected{s.rejection_reason?`: ${s.rejection_reason}`:''}. It does not count toward the leaderboard.</div>}
     <AiJudgePanel ctx={ctx} s={s} round={round} current={current} byAi={byAi}/>
-    {isStaff&&<AutoChecks facts={autoChecks(s,d.submissions,ctx.roundRow(s.round_id))}/>}
-    <div className="submission-preview">{round.fields.filter(f=>s[f.key]&&!f.html).map(f=><React.Fragment key={f.key}><h4>{f.label.replace(' (optional)','')}</h4>{f.key==='evidence_url'?<p><a href={s.evidence_url} target="_blank" rel="noreferrer noopener">{s.evidence_url}</a></p>:<p>{s[f.key]}</p>}</React.Fragment>)}</div>
+    {isStaff&&teamFlags.length>0&&<div className="alert error" aria-label="Volunteer flags"><Warning size={16} weight="duotone"/><div><b>{teamFlags.length} volunteer {teamFlags.length===1?'flag':'flags'} on {ctx.teamName(s.team_id)}</b><ul>{teamFlags.map(f=><li key={f.id}><b>{f.round_id?`R${f.round_id}`:'General'}:</b> {f.reason} <small className="muted">({ctx.personName(f.flagged_by)})</small></li>)}</ul></div></div>}
+    {isStaff&&<AutoChecks facts={autoChecks(s,d.submissions,ctx.roundRow(s.round_id),{platforms:d.platforms,brief:ctx.briefFor(s.round_id),transcript:s.round_id===2?d.chatMessages.filter(m=>m.team_id===s.team_id):undefined})}/>}
+    <div className="submission-preview">{round.fields.filter(f=>s[f.key]&&!f.html).map(f=><React.Fragment key={f.key}><h4>{f.label.replace(' (optional)','')}</h4>{(f.url||f.key==='evidence_url')?<p><a href={s[f.key]} target="_blank" rel="noreferrer noopener">{s[f.key]}</a></p>:<p>{s[f.key]}</p>}</React.Fragment>)}</div>
     {round.id===3&&(s.artifact_html?<div className="panel-inset"><h4>Submitted app</h4><ArtifactWorkbench value={s.artifact_html} readOnly/></div>:<p className="muted">No HTML file attached — verify the app at the team’s laptop.</p>)}
     {round.localDemo&&<div className={`alert ${s.demo_verified?'success':'info'}`}><Laptop size={16} weight="duotone"/><span><b>Local demo:</b> {s.demo_details||'—'} · file <code>{s.artifact_filename||'—'}</code>. {s.demo_verified?`Verified by a judge ${fmtDate(s.demo_verified_at)}.`:'Not yet verified by a judge at the team’s laptop.'}</span>
       {isStaff&&<label className="check"><input type="checkbox" checked={Boolean(s.demo_verified)} disabled={saving} onChange={e=>act(()=>api.setDemoVerified(s.id,e.target.checked),e.target.checked?'Local demo marked as verified.':'Demo verification removed.')}/> Local demo verified</label>}</div>}
@@ -186,7 +189,7 @@ function AiJudgePanel({ctx,s,round,current,byAi}){
   const {d,api,act,saving,isStaff,isHost}=ctx;
   if(!d.settings.ai_judging&&!byAi) return null;
   if(s.status==='Rejected') return null;
-  if(byAi&&ctx.isFullyScored(s)) return <div className="ai-panel" aria-label="AI judge result">
+  if(byAi&&ctx.isFullyScored(s)&&canViewRubric(ctx.roundRow(s.round_id),isStaff)) return <div className="ai-panel" aria-label="AI judge result">
     <div className="ai-panel-head"><Robot size={16} weight="duotone"/><b>Scored by the AI judge</b><span className="muted">{s.ai_model||''}</span><b className="ai-total">{ctx.subTotal(s.id)} / {round.max}</b></div>
     {s.ai_flagged&&<div className="alert error"><Warning size={16} weight="duotone"/> The AI judge flagged a possible attempt to manipulate the scoring. It ignored that text{isStaff?'; a host may want to check this submission':''}.</div>}
     <ul className="ai-criteria">{round.criteria.map((c,i)=>{const sc=current.find(x=>x.criterion_index===i);return <li key={c.name}><span><b>{c.name}</b> <small className="muted">{sc?.points??'—'} / {c.max}</small></span><span>{sc?.feedback||''}</span></li>;})}</ul>

@@ -79,3 +79,9 @@ test('Round 3 HTML is guarded as team work and the confirmed platforms and tie-b
   assert.match(migrationSql, /\('DeepSeek'\), \('Microsoft Copilot'\), \('Perplexity'\)/);
   assert.match(migrationSql, /tie_break_rule = 'Higher Round 4 score, then Round 3, then Round 2, then Round 1/);
 });
+
+test('chat_url is guarded as team work and team_flags enforces staff-only RLS', () => {
+  assert.match(migrationSql, /old\.artifact_html, old\.chat_url\)/);
+  assert.match(migrationSql, /alter table public\.team_flags enable row level security/i);
+  assert.match(migrationSql, /revoke all on public\.team_flags from anon, authenticated/i);
+});

@@ -67,13 +67,14 @@ export async function scoreRound({ store, gemini, caller, roundId, models, batch
   await Promise.all(batch.map(s => store.markSubmission(s.id, 'scoring', null)));
   const started = Date.now();
   try {
-    const [brief, judgeNotes, transcripts] = await Promise.all([
+    const [brief, judgeNotes, platforms, transcripts] = await Promise.all([
       store.getBrief(roundId), store.getJudgeNotes(roundId),
+      store.getPlatforms ? store.getPlatforms() : Promise.resolve([]),
       roundId === 2 ? store.getTranscriptsFor(batch.map(s => s.team_id)) : Promise.resolve({})
     ]);
     const { text, model } = await callWithFallback(gemini, models, {
       system: judgeRoundSystemInstruction(roundFor(roundId), batch.length),
-      text: judgeRoundInput({ round: roundId, submissions: batch, brief, judgeNotes, transcripts, liveRound: round }),
+      text: judgeRoundInput({ round: roundId, submissions: batch, brief, judgeNotes, transcripts, liveRound: round, platforms }),
       schema: ROUND_JUDGE_SCHEMA,
       thinkingLevel: 'low',
       maxOutputTokens: 16000
@@ -106,13 +107,14 @@ export async function scoreSubmission({ store, gemini, caller, submissionId, mod
   await store.markSubmission(sub.id, 'scoring', null);
   const started = Date.now();
   try {
-    const [round, brief, judgeNotes, transcripts] = await Promise.all([
+    const [round, brief, judgeNotes, platforms, transcripts] = await Promise.all([
       store.getRound(sub.round_id), store.getBrief(sub.round_id), store.getJudgeNotes(sub.round_id),
+      store.getPlatforms ? store.getPlatforms() : Promise.resolve([]),
       sub.round_id === 2 ? store.getTranscriptsFor([sub.team_id]) : Promise.resolve({})
     ]);
     const { text, model } = await callWithFallback(gemini, models, {
       system: judgeSystemInstruction(roundFor(sub.round_id)),
-      text: judgeInput({ submission: sub, brief, judgeNotes, transcript: transcripts[sub.team_id] || [], round }),
+      text: judgeInput({ submission: sub, brief, judgeNotes, transcript: transcripts[sub.team_id] || [], round, platforms }),
       schema: JUDGE_SCHEMA,
       thinkingLevel: 'low',
       maxOutputTokens: 4096

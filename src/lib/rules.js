@@ -6,6 +6,21 @@ import { ROUNDS, TIE_BREAK_ORDER } from '../data.js';
 export const roundFor = id => ROUNDS.find(r => r.id === Number(id));
 const hasText = v => typeof v === 'string' && v.trim().length > 0;
 
+/** Validate an optional/entered HTTP(S) URL field and reject localhost links. */
+function urlIssue(value, label, localhostMsg) {
+  if (!hasText(value)) return null;
+  const trimmed = value.trim();
+  if (!/^https?:\/\//i.test(trimmed)) return `${label} must start with http:// or https://.`;
+  if (/^https?:\/\/(localhost|127\.|0\.0\.0\.0|\[::1\])/i.test(trimmed)) return localhostMsg;
+  try {
+    const parsed = new URL(trimmed);
+    if (!parsed.hostname) return `${label} must be a valid URL with a hostname.`;
+  } catch {
+    return `${label} must be a valid http:// or https:// URL.`;
+  }
+  return null;
+}
+
 /** Messages for missing/invalid deliverables (mirrors public.check_submission_deliverables). */
 export function missingDeliverables(roundId, s) {
   const out = [];
@@ -15,11 +30,10 @@ export function missingDeliverables(roundId, s) {
   for (const f of round.fields) {
     if (f.required && !hasText(s[f.key])) out.push(`${f.label} is required.`);
   }
-  if (hasText(s.evidence_url)) {
-    if (!/^https?:\/\//i.test(s.evidence_url.trim())) out.push('Evidence link must start with http:// or https://.');
-    else if (/^https?:\/\/(localhost|127\.|0\.0\.0\.0|\[::1\])/i.test(s.evidence_url.trim()))
-      out.push('A localhost link only works on your own laptop. Put it in the local demo details instead.');
-  }
+  const chatProblem = urlIssue(s.chat_url, 'AI chat share link', 'A localhost link is not a valid AI chat share link.');
+  if (chatProblem) out.push(chatProblem);
+  const evidenceProblem = urlIssue(s.evidence_url, 'Evidence link', 'A localhost link only works on your own laptop. Put it in the local demo details instead.');
+  if (evidenceProblem) out.push(evidenceProblem);
   return out;
 }
 
@@ -88,6 +102,8 @@ export const isRoundAccepting = (round, now = Date.now()) =>
   Boolean(round) && round.status === 'open' && (!round.closes_at || now < new Date(round.closes_at).getTime());
 export const isRoundClosed = (round, now = Date.now()) =>
   Boolean(round) && (round.status === 'closed' || (round.closes_at && now >= new Date(round.closes_at).getTime()));
+export const canViewRubric = (round, isStaff, now = Date.now()) =>
+  Boolean(isStaff || isRoundClosed(round, now));
 
 /**
  * One account per team: only the representative signs in. Every participant is recorded by name

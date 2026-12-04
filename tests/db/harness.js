@@ -101,10 +101,10 @@ function wrap(db) {
 }
 
 export const VALID = {
-  1: { title: 'Golf', prompt_text: 'p', output_text: 'o' },
+  1: { title: 'Golf', prompt_text: 'p', output_text: 'o', chat_url: 'https://chatgpt.com/share/r1' },
   2: { title: 'Guard', prompt_text: 'p', output_text: 'o', analysis_text: 'a' },
-  3: { title: 'Forge', prompt_text: 'p', output_text: 'o', artifact_filename: 'app.html', demo_details: 'Seat 4, open app.html' },
-  4: { title: 'Plan', prompt_text: 'p', initial_plan: 'i', revised_plan: 'r', risks_mitigation: 'm' }
+  3: { title: 'Forge', prompt_text: 'p', output_text: 'o', artifact_filename: 'app.html', demo_details: 'Seat 4, open app.html', chat_url: 'https://gemini.google.com/share/r3' },
+  4: { title: 'Plan', prompt_text: 'p', initial_plan: 'i', revised_plan: 'r', risks_mitigation: 'm', chat_url: 'https://claude.ai/share/r4' }
 };
 
 /** INSERT ... RETURNING id for a submission payload. */

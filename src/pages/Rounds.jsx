@@ -1,27 +1,27 @@
 import React, { useState } from 'react';
 import { ROUNDS } from '../data';
-import { eventTiming } from '../lib/rules';
+import { canViewRubric, eventTiming } from '../lib/rules';
 import { missingTeamsForRound, ROUND_4_DRAFT_KEY } from '../lib/projectorState';
 import { PageHead, RoundState, Field, fmtTime } from '../components/ui';
 import { ArrowCounterClockwise, ChatCircleDots, FloppyDisk, Laptop, Megaphone, Play, Stop } from '@phosphor-icons/react';
 
 export function RoundsPage({ctx}){
-  const {d,isHost}=ctx;
+  const {d,isHost,isStaff}=ctx;
   const live=d.rounds.length?d.rounds:ROUNDS;
   const t=eventTiming(d.settings,live);
-  return <><PageHead eyebrow="Event design · Scoring" title="Rounds & scoring" desc="Official challenge descriptions, deliverables, AI platform rule and judge rubrics."/>
+  return <><PageHead eyebrow="Event design · Scoring" title="Rounds & scoring" desc={isStaff?'Official challenge descriptions, deliverables, AI platform rule and judge rubrics.':'Official challenge descriptions, deliverables and AI platform rule. Rubrics unlock after each round ends.'}/>
     <div className={`alert ${t.bufferMinutes<0?'error':'info'}`}><b>Event timing:</b> {live.map(r=>r.duration_minutes??r.minutes).join(' + ')} = {t.challengeMinutes} challenge minutes inside the {t.windowMinutes}-minute event window. That leaves {t.bufferMinutes} minutes for briefing, transitions, judging and the results announcement.</div>
     <div className="alert info"><b>Different AI platform every round:</b> each team declares one approved platform per round and may not reuse it in another round. The portal records the team’s declaration; it does not detect which tool was actually used.</div>
-    <div className="round-cards">{ROUNDS.map(r=><article className="round-card" key={r.id}><div className="round-card-top"><span className="tag">Round {r.id}</span><RoundState round={ctx.roundRow(r.id)}/></div><h3>{r.name}</h3><p>{r.desc}</p>
+    <div className="round-cards">{ROUNDS.map(r=>{const liveRound=ctx.roundRow(r.id);const showRubric=canViewRubric(liveRound,isStaff);return <article className="round-card" key={r.id}><div className="round-card-top"><span className="tag">Round {r.id}</span><RoundState round={liveRound}/></div><h3>{r.name}</h3><p>{r.desc}</p>
       {r.responsible&&<p className="hint">{r.responsible}</p>}
       {r.localDemo&&<p className="hint"><Laptop size={13} weight="duotone"/> {r.localDemo}</p>}
       {!isHost&&ctx.briefFor(r.id)?.brief&&<div className="task-box"><div className="rubric-label">Your task</div><p>{ctx.briefFor(r.id).brief}</p>{r.id===4&&ctx.briefFor(r.id).update_text&&<div className="update-box"><b>Surprise update:</b> {ctx.briefFor(r.id).update_text}</div>}</div>}
       <div className="rubric-label">Required submission</div><ul className="deliverables">{r.fields.filter(f=>f.required).map(f=><li key={f.key}>{f.label}</li>)}</ul>
-      <div className="rubric-label">Judging rubric</div>{r.criteria.map(c=><div className="criterion" key={c.name}><span>{c.name}</span><b>{c.max} pts</b></div>)}<div className="round-total"><span>Maximum score</span><b>{r.max} points</b></div>
-      {isHost&&<RoundControls ctx={ctx} round={ctx.roundRow(r.id)}/>}
+      <div className="rubric-label">Judging rubric</div>{showRubric?r.criteria.map(c=><div className="criterion" key={c.name}><span>{c.name}</span><b>{c.max} pts</b></div>):<p className="muted">Rubric details are hidden until this round ends.</p>}<div className="round-total"><span>Maximum score</span><b>{r.max} points</b></div>
+      {isHost&&<RoundControls ctx={ctx} round={liveRound}/>}
       {isHost&&<TaskEditor ctx={ctx} roundId={r.id}/>}
       {isHost&&r.id===2&&<ChatbotEditor ctx={ctx}/>}
-    </article>)}</div></>;
+    </article>;})}</div></>;
 }
 
 function RoundControls({ctx,round}){
