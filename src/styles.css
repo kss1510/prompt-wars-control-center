@@ -1402,6 +1402,23 @@ td select:focus {
   margin-top: 20px;
 }
 
+.auth-venom-wrap {
+  margin: -6px -12px -12px;
+}
+
+.demo-preview-back {
+  margin-bottom: 12px;
+}
+
+.demo-persona-footer {
+  margin-top: 8px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
 .auth-switch {
   text-align: center;
   color: #57534E;
