@@ -143,7 +143,9 @@ test('projector sync snapshot persists to storage and expires stale red alerts',
       volume: 0.65,
       muted: true,
       redAlert: { text: 'Twist!', at: t0, expiresAt: t0 + 5000 },
-      missionPassed: { mode: 'mission-passed', teamName: 'Alpha', score: 320, hasScore: true }
+      missionPassed: { mode: 'mission-passed', teamName: 'Alpha', score: 320, hasScore: true },
+      winnerReveal: { teamName: 'Alpha', score: 124, hasScore: true, members: ['Asha', 'Bilal'] },
+      eventStartsAt: t0 + 600000
     },
     mockStorage,
     t0
@@ -155,8 +157,15 @@ test('projector sync snapshot persists to storage and expires stale red alerts',
   assert.equal(hydrated.muted, true);
   assert.equal(hydrated.redAlert?.text, 'Twist!');
   assert.equal(hydrated.missionPassed?.teamName, 'Alpha');
+  assert.equal(hydrated.winnerReveal?.score, 124);
+  assert.equal(hydrated.eventStartsAt, t0 + 600000);
 
   const expired = readProjectorSyncState(mockStorage, t0 + 6000);
   assert.equal(expired.redAlert, null);
+
+  writeProjectorSyncState({ eventStartsAt: null, winnerReveal: null }, mockStorage, t0 + 7000);
+  const cleared = readProjectorSyncState(mockStorage, t0 + 7000);
+  assert.equal(cleared.eventStartsAt, null);
+  assert.equal(cleared.winnerReveal, null);
 });
 

@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { AnimatePresence, motion } from 'framer-motion';
+import confetti from 'canvas-confetti';
 import { MAX_TOTAL, ROUNDS } from '../data';
 import { createProjectorAudio } from '../lib/projectorAudio';
 import {
@@ -113,10 +114,6 @@ function ConfettiCanvas({ active }: ConfettiCanvasProps) {
     };
 
     raf = window.requestAnimationFrame(draw);
-    const defaultAlertFallback = 'Check your team portal immediately — a new constraint has been released for Round 4!';
-    const customAlertText = activeAlert?.text && activeAlert.text !== defaultAlertFallback ? activeAlert.text : '';
-    const redAlertHeadline = customAlertText || 'ATTENTION';
-    const isLongAlertHeadline = redAlertHeadline.length > 26;
 
     return () => {
       window.cancelAnimationFrame(raf);
@@ -128,11 +125,78 @@ function ConfettiCanvas({ active }: ConfettiCanvasProps) {
   return <canvas ref={canvasRef} className="projector-confetti" aria-hidden="true" />;
 }
 
+function WinnerConfettiCanvas({ active, triggerKey }: { active: boolean; triggerKey: number }) {
+  const canvasRef = useRef<HTMLCanvasElement | null>(null);
+
+  useEffect(() => {
+    if (!active) return;
+    const canvas = canvasRef.current;
+    if (!canvas || typeof confetti?.create !== 'function') return;
+    let instance: ReturnType<typeof confetti.create> | null = null;
+    try {
+      instance = confetti.create(canvas, { resize: true, useWorker: false });
+    } catch {
+      return;
+    }
+
+    const palette = ['#F59E0B', '#FFFFFF', '#FCD34D'];
+    const fireSideCannons = (count: number, velocity: number, spread: number, scalar = 1) => {
+      if (!instance) return;
+      try {
+        instance({
+          particleCount: count,
+          angle: 58,
+          spread,
+          startVelocity: velocity,
+          scalar,
+          origin: { x: 0.08, y: 0.88 },
+          colors: palette,
+          disableForReducedMotion: true
+        });
+        instance({
+          particleCount: count,
+          angle: 122,
+          spread,
+          startVelocity: velocity,
+          scalar,
+          origin: { x: 0.92, y: 0.88 },
+          colors: palette,
+          disableForReducedMotion: true
+        });
+      } catch {
+        // Ignore headless canvas limitations gracefully.
+      }
+    };
+
+    fireSideCannons(72, 58, 62, 1.05);
+    const secondTimer = window.setTimeout(() => {
+      fireSideCannons(46, 46, 70, 0.92);
+    }, 1200);
+
+    return () => {
+      window.clearTimeout(secondTimer);
+      try { instance?.reset?.(); } catch { /* ignore */ }
+    };
+  }, [active, triggerKey]);
+
+  if (!active) return null;
+  return <canvas ref={canvasRef} className="stage-winner-confetti-canvas" aria-hidden="true" />;
+}
+
 export interface MissionPassedPayload {
   mode?: string;
   teamName: string;
   score: number;
   hasScore?: boolean;
+}
+
+export interface WinnerRevealPayload {
+  teamName: string;
+  score: number;
+  hasScore?: boolean;
+  tied?: boolean;
+  members?: string[];
+  at?: number;
 }
 
 export interface StageProps {
@@ -141,6 +205,7 @@ export interface StageProps {
   previewViewOverride?: string | null;
   previewRedAlert?: string | null;
   previewMissionPassed?: MissionPassedPayload | null;
+  previewWinnerReveal?: WinnerRevealPayload | null;
 }
 
 export function Stage({
@@ -148,7 +213,8 @@ export function Stage({
   previewMode = false,
   previewViewOverride = null,
   previewRedAlert = null,
-  previewMissionPassed = null
+  previewMissionPassed = null,
+  previewWinnerReveal = null
 }: StageProps) {
   const { d, board } = ctx;
   const initialSyncRef = useRef<ProjectorSyncState | null>(null);
@@ -171,10 +237,13 @@ export function Stage({
   const [missionPassed, setMissionPassed] = useState<MissionPassedPayload | null>(() =>
     !previewMode ? (initialSync?.missionPassed as MissionPassedPayload | null) || null : null
   );
+  const [winnerReveal, setWinnerReveal] = useState<WinnerRevealPayload | null>(() =>
+    !previewMode ? (initialSync?.winnerReveal as WinnerRevealPayload | null) || null : null
+  );
   const [timerSync, setTimerSync] = useState<ProjectorSyncState['timerSync']>(() =>
     !previewMode ? initialSync?.timerSync || null : null
   );
-  const [confetti, setConfetti] = useState(false);
+  const [confettiActive, setConfettiActive] = useState(false);
   const [now, setNow] = useState(() => Date.now());
   const [scale, setScale] = useState(() => (previewMode ? 0.333 : 0.65));
 
@@ -246,13 +315,35 @@ export function Stage({
     }, 20000);
   }, [getTwistText, previewMode]);
 
-  const triggerFanfare = useCallback(() => {
+  const buildBoardWinnerPayload = useCallback((override?: Partial<WinnerRevealPayload> | null): WinnerRevealPayload => {
+    const leader = board?.[0];
+    const teamName = override?.teamName || leader?.name || 'PROMPT WARS CHAMPION';
+    const score = typeof override?.score === 'number' ? override.score : Number(leader?.score || 0);
+    const hasScore = override?.hasScore ?? score > 0;
+    const tied = override?.tied ?? Boolean(leader?.tied);
+    const members = Array.isArray(override?.members)
+      ? override.members
+      : Array.isArray(leader?.member_names)
+        ? leader.member_names
+        : [];
+    return {
+      teamName,
+      score,
+      hasScore,
+      tied,
+      members,
+      at: override?.at || Date.now()
+    };
+  }, [board]);
+
+  const triggerFanfare = useCallback((winnerPayload?: Partial<WinnerRevealPayload> | null) => {
     if (previewMode) return;
-    window.clearTimeout(confettiTimerRef.current);
-    setConfetti(true);
+    const payload = buildBoardWinnerPayload(winnerPayload);
+    setWinnerReveal(payload);
+    const next = writeProjectorSyncState({ winnerReveal: payload });
+    syncUpdatedAtRef.current = next.updatedAt;
     audioRef.current?.playFanfare();
-    confettiTimerRef.current = window.setTimeout(() => setConfetti(false), 12000);
-  }, [previewMode]);
+  }, [buildBoardWinnerPayload, previewMode]);
 
   const stopMissionAudio = useCallback(() => {
     const el = missionAudioRef.current;
@@ -283,7 +374,7 @@ export function Stage({
       syncUpdatedAtRef.current = cleared.updatedAt;
     }
     setRedAlert(null);
-    setConfetti(false);
+    setConfettiActive(false);
   }, [previewMode, stopMissionAudio, stopRedAlertAudio]);
 
   const toggleFullscreen = useCallback(() => {
@@ -439,6 +530,7 @@ export function Stage({
   const effectiveViewOverride = previewMode && previewViewOverride ? previewViewOverride : viewOverride;
   const activeAlert = previewMode ? (previewRedAlert ? { text: getTwistText(previewRedAlert) } : redAlert) : redAlert;
   const activeMissionPassed = previewMode ? (previewMissionPassed ?? missionPassed) : missionPassed;
+  const activeWinnerReveal = previewMode ? (previewWinnerReveal ?? winnerReveal) : winnerReveal;
 
   const state = useMemo(
     () => resolveProjectorState({ rounds: d.rounds, submissions: d.submissions, settings: d.settings, viewOverride: effectiveViewOverride, now }),
@@ -478,6 +570,9 @@ export function Stage({
     if ('missionPassed' in sync) {
       setMissionPassed((sync.missionPassed as MissionPassedPayload | null) || null);
     }
+    if ('winnerReveal' in sync) {
+      setWinnerReveal((sync.winnerReveal as WinnerRevealPayload | null) || null);
+    }
     if ('redAlert' in sync) {
       if (sync.redAlert && (!sync.redAlert.expiresAt || sync.redAlert.expiresAt > Date.now())) {
         setRedAlert({ text: sync.redAlert.text, at: sync.redAlert.at });
@@ -513,12 +608,13 @@ export function Stage({
         autoView: state.autoView,
         hideStandings: state.hideStandings,
         redAlert: Boolean(redAlert),
-        confetti,
+        confetti: confettiActive || Boolean(winnerReveal),
         missionPassed,
+        winnerReveal,
         syncUpdatedAt: syncUpdatedAtRef.current
       }
     });
-  }, [previewMode, audioUnlocked, isFullscreen, bgmPlaying, volume, muted, viewOverride, state.activeView, state.autoView, state.hideStandings, redAlert, confetti, missionPassed]);
+  }, [previewMode, audioUnlocked, isFullscreen, bgmPlaying, volume, muted, viewOverride, state.activeView, state.autoView, state.hideStandings, redAlert, confettiActive, missionPassed, winnerReveal]);
 
   // BroadcastChannel + localStorage sync listener (disabled in previewMode).
   useEffect(() => {
@@ -559,6 +655,16 @@ export function Stage({
           break;
         case 'PLAY_FANFARE':
           triggerFanfare();
+          break;
+        case 'WINNER_REVEAL':
+          triggerFanfare(msg.winner);
+          break;
+        case 'CLEAR_WINNER_REVEAL':
+          setWinnerReveal(null);
+          break;
+        case 'CLEAR_STAGE_OVERLAYS':
+          setWinnerReveal(null);
+          setMissionPassed(null);
           break;
         case 'TEST_AUDIO':
           audioRef.current?.playTestBeep();
@@ -678,10 +784,83 @@ export function Stage({
   const isLongAlertHeadline = redAlertHeadline.length > 26;
 
   const redAlertActive = Boolean(activeAlert && !activeMissionPassed);
+  const winnerRevealActive = Boolean(activeWinnerReveal && !activeMissionPassed && !redAlertActive);
   const fullBleedClass = previewMode ? 'is-contained' : 'is-fullbleed';
+
+  const liveLeaderScore = Number(board?.[0]?.score ?? 0);
+  const displayWinnerScore = activeWinnerReveal
+    ? (Number(activeWinnerReveal.score) > 0 ? Number(activeWinnerReveal.score) : liveLeaderScore)
+    : 0;
+  const resolvedWinnerScoreText = activeWinnerReveal
+    ? `${displayWinnerScore} / ${MAX_TOTAL} PTS${activeWinnerReveal.tied ? ' · TIED' : ''}`
+    : '';
+  const resolvedWinnerMembers = activeWinnerReveal?.members?.length
+    ? activeWinnerReveal.members.join(' · ')
+    : '';
 
   const stageOverlays = (
     <>
+      <AnimatePresence>
+        {winnerRevealActive && activeWinnerReveal && (
+          <motion.div
+            key={`winner-reveal-${activeWinnerReveal.at || 'live'}`}
+            className={`stage-winner-overlay ${fullBleedClass}`}
+            role="status"
+            aria-live="assertive"
+            data-testid="projector-winner-reveal"
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+            exit={{ opacity: 0 }}
+            transition={{ duration: 0.3, ease: 'easeOut' }}
+          >
+            <div className="stage-winner-glow" aria-hidden="true" />
+            <WinnerConfettiCanvas
+              active={winnerRevealActive}
+              triggerKey={Number(activeWinnerReveal.at || 1)}
+            />
+            <div className="stage-winner-top">
+              <p className="stage-event-eyebrow">PROMPT WARS • ACM GITAM</p>
+            </div>
+            <div className="stage-winner-center">
+              <motion.p
+                className="stage-winner-badge"
+                initial={{ opacity: 0, y: -10 }}
+                animate={{ opacity: 1, y: 0 }}
+                transition={{ duration: 0.32, ease: 'easeOut' }}
+              >
+                1ST PLACE · CHAMPIONS
+              </motion.p>
+              <motion.h1
+                className="stage-winner-name"
+                initial={{ opacity: 0, scale: 0.88, y: 24 }}
+                animate={{ opacity: 1, scale: 1, y: 0 }}
+                transition={{ type: 'spring', stiffness: 280, damping: 24 }}
+              >
+                {activeWinnerReveal.teamName || 'CHAMPION'}
+              </motion.h1>
+              <motion.p
+                className="stage-winner-score stage-tabular"
+                initial={{ opacity: 0, y: 12 }}
+                animate={{ opacity: 1, y: 0 }}
+                transition={{ duration: 0.35, delay: 0.14, ease: 'easeOut' }}
+              >
+                {resolvedWinnerScoreText}
+              </motion.p>
+              {resolvedWinnerMembers && (
+                <motion.p
+                  className="stage-winner-members"
+                  initial={{ opacity: 0 }}
+                  animate={{ opacity: 1 }}
+                  transition={{ duration: 0.4, delay: 0.24, ease: 'easeOut' }}
+                >
+                  {resolvedWinnerMembers}
+                </motion.p>
+              )}
+            </div>
+            <div className="stage-winner-spacer" aria-hidden="true" />
+          </motion.div>
+        )}
+      </AnimatePresence>
       <AnimatePresence>
         {activeMissionPassed && (
           <motion.div
@@ -816,7 +995,7 @@ export function Stage({
       className={`stage-viewport ${previewMode ? 'is-preview' : 'is-fullscreen'} ${redAlertActive ? 'is-red-alert' : ''}`}
       onDoubleClick={!previewMode ? toggleFullscreen : undefined}
     >
-      {!previewMode && <ConfettiCanvas active={confetti} />}
+      {!previewMode && <ConfettiCanvas active={confettiActive} />}
 
       {!previewMode && stageOverlays}
 
