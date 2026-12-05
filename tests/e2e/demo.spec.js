@@ -750,7 +750,7 @@ test('projector control syncs timer with rounds, controls live rounds, and drive
 
   // Custom Red Alert & Clear Alert sync to /projector without killing everything.
   await page.getByLabel('Custom Red Alert announcement').fill('Laptops stay open for Round 1 check');
-  await page.getByRole('button', { name: /Red Alert/ }).click();
+  await page.getByRole('button', { name: /^Red Alert/ }).click();
   await expect(stagePage.getByTestId('projector-red-alert')).toContainText('Laptops stay open for Round 1 check');
   await page.getByRole('button', { name: 'Clear Alert' }).click();
   await expect(stagePage.getByTestId('projector-red-alert')).toHaveCount(0);

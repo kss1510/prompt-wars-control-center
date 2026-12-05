@@ -125,18 +125,19 @@ export default function App() {
     return api.auth.onChange(next => { setSession(next); setAuthChecked(true); if (!next) { setD(null); setLoading(false); setPage('overview'); } });
   }, []);
   useEffect(() => { if (session?.user) loadData(); }, [session?.user?.id, loadData]);
-  // One score save emits several change events; coalesce them so ~60 open browsers reload once, not six times.
+  // One score save emits several change events; coalesce in Supabase mode while keeping Demo mode near-instant.
   // Also refresh on focus/visibility recovery (and gentle 15s Supabase poll) so dropped Realtime updates
   // never leave a student's submit button stuck disabled after a round is extended.
   useEffect(() => {
     if (!session) return;
     let timer = null;
     let lastSyncAt = Date.now();
+    const delay = api?.mode === 'demo' ? 40 : 600;
     const refresh = () => {
       lastSyncAt = Date.now();
       loadData({ clearError: false });
     };
-    const stop = api.subscribe(() => { clearTimeout(timer); timer = setTimeout(refresh, 600); });
+    const stop = api.subscribe(() => { clearTimeout(timer); timer = setTimeout(refresh, delay); });
     const onResume = () => {
       if (document.visibilityState === 'visible' && Date.now() - lastSyncAt >= 3000) refresh();
     };

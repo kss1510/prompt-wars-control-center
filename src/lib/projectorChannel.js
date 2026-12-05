@@ -1,7 +1,18 @@
-export const PROJECTOR_CHANNEL_NAME = 'prompt-wars-projector';
+export const PROJECTOR_CHANNEL_NAME = 'prompt-wars-projector-sync';
+export const PROJECTOR_SYNC_KEY = 'pw-projector-sync-v1';
+
+export const DEFAULT_PROJECTOR_SYNC_STATE = {
+  viewOverride: 'auto',
+  volume: 0.8,
+  muted: false,
+  missionPassed: null,
+  redAlert: null,
+  timerSync: null,
+  updatedAt: 0
+};
 
 /**
- * Safely opens a BroadcastChannel when supported by the browser.
+ * Safely opens the shared projector BroadcastChannel when supported by the browser.
  * Returns null in environments without BroadcastChannel (e.g. SSR or Node tests).
  */
 export function openProjectorChannel() {
@@ -19,4 +30,69 @@ export function notifyProjectorReload() {
   if (!ch) return;
   try { ch.postMessage({ type: 'RELOAD_DATA' }); } catch { /* ignore */ }
   try { ch.close(); } catch { /* ignore */ }
+}
+
+/**
+ * Reads the persisted projector control snapshot from localStorage (dropping expired alerts).
+ */
+export function readProjectorSyncState(storage = globalThis.localStorage, now = Date.now()) {
+  try {
+    const raw = storage?.getItem?.(PROJECTOR_SYNC_KEY);
+    if (!raw) return { ...DEFAULT_PROJECTOR_SYNC_STATE };
+    const parsed = JSON.parse(raw);
+    if (!parsed || typeof parsed !== 'object') return { ...DEFAULT_PROJECTOR_SYNC_STATE };
+    const alert = parsed.redAlert && (!parsed.redAlert.expiresAt || parsed.redAlert.expiresAt > now)
+      ? parsed.redAlert
+      : null;
+    const vol = Number.isFinite(Number(parsed.volume))
+      ? Math.max(0, Math.min(1, Number(parsed.volume)))
+      : DEFAULT_PROJECTOR_SYNC_STATE.volume;
+    return {
+      ...DEFAULT_PROJECTOR_SYNC_STATE,
+      ...parsed,
+      viewOverride: ['auto', 'timer', 'leaderboard', 'suspense'].includes(parsed.viewOverride)
+        ? parsed.viewOverride
+        : 'auto',
+      volume: vol,
+      muted: Boolean(parsed.muted ?? vol === 0),
+      redAlert: alert,
+      updatedAt: Number(parsed.updatedAt) || 0
+    };
+  } catch {
+    return { ...DEFAULT_PROJECTOR_SYNC_STATE };
+  }
+}
+
+/**
+ * Merges and persists projector control state to localStorage so newly opened or refreshed
+ * /projector windows hydrate instantaneously.
+ */
+export function writeProjectorSyncState(patch, storage = globalThis.localStorage, now = Date.now()) {
+  const current = readProjectorSyncState(storage, now);
+  const delta = typeof patch === 'function' ? patch(current) : patch;
+  const next = {
+    ...current,
+    ...(delta || {}),
+    updatedAt: Number(delta?.updatedAt) || now
+  };
+  try {
+    storage?.setItem?.(PROJECTOR_SYNC_KEY, JSON.stringify(next));
+  } catch { /* ignore private-browsing quota errors */ }
+  return next;
+}
+
+/**
+ * Subscribes to cross-tab localStorage updates for the projector sync snapshot.
+ */
+export function subscribeProjectorSyncStorage(onChange) {
+  if (typeof window === 'undefined' || typeof window.addEventListener !== 'function') {
+    return () => {};
+  }
+  const onStorage = (event) => {
+    if (event.key === PROJECTOR_SYNC_KEY) {
+      onChange(readProjectorSyncState());
+    }
+  };
+  window.addEventListener('storage', onStorage);
+  return () => window.removeEventListener('storage', onStorage);
 }

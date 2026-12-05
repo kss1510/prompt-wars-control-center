@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { missingTeamsForRound, resolveProjectorState } from '../../src/lib/projectorState.js';
+import { computeTimerClock, missingTeamsForRound, resolveProjectorState } from '../../src/lib/projectorState.js';
+import { readProjectorSyncState, writeProjectorSyncState } from '../../src/lib/projectorChannel.js';
 import { createProjectorAudio } from '../../src/lib/projectorAudio.js';
 
 const baseRounds = (overrides = {}) => [1, 2, 3, 4].map(id => ({
@@ -123,5 +124,73 @@ test('resolveProjectorState computes accurate timerStatus and timerMsRemaining f
   });
   assert.equal(expired.timerStatus, 'closed');
   assert.equal(expired.timerMsRemaining, 0);
+});
+
+test('projector auto-switches to standby pre-event and supports manual overrides', () => {
+  const now = Date.UTC(2026, 10, 1, 10, 0, 0);
+  const pre = resolveProjectorState({
+    rounds: baseRounds(),
+    submissions: [],
+    settings: { leaderboard_visible: true },
+    now
+  });
+  assert.equal(pre.preEvent, true);
+  assert.equal(pre.autoView, 'standby');
+  assert.equal(pre.activeView, 'standby');
+
+  const pinned = resolveProjectorState({
+    rounds: baseRounds(),
+    submissions: [],
+    settings: { leaderboard_visible: true },
+    viewOverride: 'leaderboard',
+    now
+  });
+  assert.equal(pinned.activeView, 'leaderboard');
+});
+
+test('computeTimerClock derives zero-drift countdown from closes_at and paused timerSync', () => {
+  const now = Date.UTC(2026, 10, 1, 10, 0, 0);
+  const openRound = { id: 1, status: 'open', closes_at: new Date(now + 95000).toISOString() };
+  const running = computeTimerClock(openRound, now);
+  assert.equal(running.isRunning, true);
+  assert.equal(running.minutes, 1);
+  assert.equal(running.seconds, 35);
+  assert.equal(running.remainingSeconds, 95);
+
+  const pausedRound = { id: 1, status: 'paused', closes_at: null };
+  const paused = computeTimerClock(pausedRound, now, { roundId: 1, status: 'paused', remainingSeconds: 42 });
+  assert.equal(paused.isRunning, false);
+  assert.equal(paused.minutes, 0);
+  assert.equal(paused.seconds, 42);
+});
+
+test('projector sync snapshot persists to storage and expires stale red alerts', () => {
+  const store = new Map();
+  const mockStorage = {
+    getItem: (k) => (store.has(k) ? store.get(k) : null),
+    setItem: (k, v) => { store.set(k, String(v)); }
+  };
+  const t0 = 100000;
+  writeProjectorSyncState(
+    {
+      viewOverride: 'timer',
+      volume: 0.65,
+      muted: true,
+      redAlert: { text: 'Twist!', at: t0, expiresAt: t0 + 5000 },
+      missionPassed: { mode: 'mission-passed', teamName: 'Alpha', score: 320, hasScore: true }
+    },
+    mockStorage,
+    t0
+  );
+
+  const hydrated = readProjectorSyncState(mockStorage, t0 + 1000);
+  assert.equal(hydrated.viewOverride, 'timer');
+  assert.equal(hydrated.volume, 0.65);
+  assert.equal(hydrated.muted, true);
+  assert.equal(hydrated.redAlert?.text, 'Twist!');
+  assert.equal(hydrated.missionPassed?.teamName, 'Alpha');
+
+  const expired = readProjectorSyncState(mockStorage, t0 + 6000);
+  assert.equal(expired.redAlert, null);
 });
 

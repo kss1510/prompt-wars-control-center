@@ -123,11 +123,27 @@ export function ReviewModal({ctx,submissionId,close}){
     {round.id===3&&(s.artifact_html?<div className="panel-inset"><h4>Submitted app</h4><ArtifactWorkbench value={s.artifact_html} readOnly/></div>:<p className="muted">No HTML file attached — verify the app at the team’s laptop.</p>)}
     {round.localDemo&&<div className={`alert ${s.demo_verified?'success':'info'}`}><Laptop size={16} weight="duotone"/><span><b>Local demo:</b> {s.demo_details||'—'} · file <code>{s.artifact_filename||'—'}</code>. {s.demo_verified?`Verified by a judge ${fmtDate(s.demo_verified_at)}.`:'Not yet verified by a judge at the team’s laptop.'}</span>
       {isStaff&&<label className="check"><input type="checkbox" checked={Boolean(s.demo_verified)} disabled={saving} onChange={e=>act(()=>api.setDemoVerified(s.id,e.target.checked),e.target.checked?'Local demo marked as verified.':'Demo verification removed.')}/> Local demo verified</label>}</div>}
-    {isStaff&&s.status!=='Rejected'&&<form onSubmit={saveScores} noValidate><p className="rubric-label">{byAi?'Override the AI judge (optional)':'Scoring rubric'} · Max {round.max} points</p>
-      <div className="score-grid">{round.criteria.map((c,i)=><Field key={c.name} label={`${c.name} (max ${c.max})`}><input type="number" inputMode="numeric" min="0" max={c.max} step="1" value={points[i]} onChange={e=>setPoints(p=>p.map((x,j)=>j===i?e.target.value:x))}/></Field>)}</div>
-      <Field label="Judge feedback (optional)"><textarea value={feedback} onChange={e=>setFeedback(e.target.value)} placeholder="Short feedback for the team…"/></Field>
+    {isStaff&&s.status!=='Rejected'&&<form className="score-rubric-form" onSubmit={saveScores} noValidate>
+      <div className="score-rubric-head">
+        <p className="rubric-label">{byAi?'Override the AI judge (optional)':'Scoring rubric'} · Max {round.max} points</p>
+        <span className="tag score-max-pill">{round.criteria.length} criteria</span>
+      </div>
+      <div className="score-grid">{round.criteria.map((c,i)=><label key={c.name} className="score-criterion-card">
+        <span className="score-criterion-title">{c.name}</span>
+        <span className="score-criterion-input-row">
+          <input type="number" inputMode="numeric" min="0" max={c.max} step="1" value={points[i]} onChange={e=>setPoints(p=>p.map((x,j)=>j===i?e.target.value:x))} aria-label={`${c.name} (max ${c.max})`}/>
+          <span className="score-criterion-max">/ {c.max} pts</span>
+        </span>
+      </label>)}</div>
+      <Field label="Judge feedback (optional)"><textarea rows="2" value={feedback} onChange={e=>setFeedback(e.target.value)} placeholder="Short feedback for the team…"/></Field>
       {scoreProblem&&<div className="alert error" role="alert">{scoreProblem}</div>}
-      <div className="modal-actions"><span className="muted">Entered total: <b>{total} / {round.max}</b> (the database recomputes the official total)</span><button disabled={saving} className="button primary">{saving?'Saving…':ctx.isFullyScored(s)?'Update scores':'Save scores'}</button></div>
+      <div className="score-summary-bar">
+        <div className="score-summary-total">
+          <span className="muted">Entered total: <b>{total} / {round.max}</b></span>
+          <small className="hint">Database recomputes official total on save</small>
+        </div>
+        <button disabled={saving} className="button primary">{saving?'Saving…':ctx.isFullyScored(s)?'Update scores':'Save scores'}</button>
+      </div>
     </form>}
     {!isStaff&&ctx.isFullyScored(s)&&!byAi&&<div className="alert success"><CheckCircle size={16} weight="duotone"/> Scored {ctx.subTotal(s.id)} / {round.max}{current[0]?.feedback?` — “${current[0].feedback}”`:''}</div>}
     {isStaff&&s.status==='Submitted'&&<div className="modal-actions"><button className="button" disabled={saving} onClick={()=>act(()=>api.setStatus(s.id,'Under review'),'Marked as under review. The team can no longer edit it.')}>Mark under review</button></div>}

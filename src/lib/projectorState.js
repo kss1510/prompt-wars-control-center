@@ -73,9 +73,11 @@ export function resolveProjectorState({ rounds = [], submissions = [], settings 
   const hasUnscored = closedRoundSubs.some(s => s.status !== 'Scored');
   const scoringInProgress = Boolean(closedRound && (hasUnscored || (closedRoundSubs.length === 0 && closedRecentlyMs >= 0 && closedRecentlyMs < 10000)));
 
+  const preEvent = !openRound && startedRounds.length === 0;
   let autoView = hideStandings ? 'suspense' : 'leaderboard';
   if (openRound) autoView = 'timer';
   else if (scoringInProgress) autoView = 'closed';
+  else if (preEvent) autoView = 'standby';
 
   let activeView = autoView;
   if (viewOverride === 'timer') activeView = 'timer';
@@ -110,6 +112,42 @@ export function resolveProjectorState({ rounds = [], submissions = [], settings 
     closedSubsTotal: closedRoundSubs.length,
     closedSubsScored: closedRoundSubs.filter(s => s.status === 'Scored').length,
     round4Active,
-    hideStandings
+    hideStandings,
+    preEvent
+  };
+}
+
+/**
+ * Computes zero-drift countdown clock state from the target endsAt timestamp (closes_at)
+ * or synced timer snapshot.
+ */
+export function computeTimerClock(timerRound, now = Date.now(), timerSync = null) {
+  const roundOpen = isRoundAccepting(timerRound, now);
+  const rawEndsAt = timerRound?.closes_at ? new Date(timerRound.closes_at).getTime() : null;
+  const syncMatches = Boolean(timerSync && timerRound && timerSync.roundId === timerRound.id);
+  const endsAt = Number.isFinite(rawEndsAt)
+    ? rawEndsAt
+    : (syncMatches && Number.isFinite(Number(timerSync.endsAt)) ? Number(timerSync.endsAt) : null);
+
+  let msRemaining = 0;
+  if (roundOpen && endsAt !== null) {
+    msRemaining = Math.max(0, endsAt - now);
+  } else if (syncMatches && timerSync.status === 'paused' && Number.isFinite(Number(timerSync.remainingSeconds))) {
+    msRemaining = Math.max(0, Number(timerSync.remainingSeconds) * 1000);
+  } else if (timerRound?.status === 'upcoming' && timerRound?.duration_minutes) {
+    msRemaining = timerRound.duration_minutes * 60000;
+  }
+
+  const remainingSeconds = Math.ceil(msRemaining / 1000);
+  const minutes = Math.floor(msRemaining / 60000);
+  const seconds = Math.floor((msRemaining % 60000) / 1000);
+
+  return {
+    isRunning: roundOpen && msRemaining > 0,
+    endsAt,
+    msRemaining,
+    remainingSeconds,
+    minutes,
+    seconds
   };
 }
