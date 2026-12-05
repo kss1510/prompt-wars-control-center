@@ -7,6 +7,7 @@ import { missingDeliverables, platformChoiceError, scoreError, isRoundAccepting,
 
 const KEY = 'pw-demo-v5'; // v5: teams of 5 with roles (v4: in-app tasks, Round 2 chatbot, simulated AI judge)
 const SESSION_KEY = 'pw-demo-v5-session';
+const DEMO_SYNC_CHANNEL = 'pw-demo-sync';
 const now = () => new Date().toISOString();
 const persona = (id, full_name, role) => ({ id, full_name, email: `${id}@demo.local`, role });
 
@@ -61,7 +62,15 @@ export function createDemoApi(storage = globalThis.localStorage) {
     return null;
   };
   let session = readSession();
-  const save = () => { try { storage?.setItem(KEY, JSON.stringify(db)); } catch { /* private window */ } listeners.forEach(fn => fn()); };
+  let demoChannel = null;
+  if (typeof globalThis.BroadcastChannel === 'function') {
+    try { demoChannel = new globalThis.BroadcastChannel(DEMO_SYNC_CHANNEL); } catch { /* ignore */ }
+  }
+  const save = () => {
+    try { storage?.setItem(KEY, JSON.stringify(db)); } catch { /* private window */ }
+    try { demoChannel?.postMessage({ type: 'DEMO_DATA_CHANGED', at: Date.now() }); } catch { /* ignore */ }
+    listeners.forEach(fn => fn());
+  };
   const me = () => db.profiles.find(p => p.id === session?.user?.id);
   const role = () => me()?.role;
   const isHost = () => role() === 'host';
@@ -141,8 +150,14 @@ export function createDemoApi(storage = globalThis.localStorage) {
     subscribe(onChange) {
       listeners.add(onChange);
       const onStorage = e => { if (e.key === KEY) onChange(); };
+      const onChannel = () => onChange();
       globalThis.addEventListener?.('storage', onStorage);
-      return () => { listeners.delete(onChange); globalThis.removeEventListener?.('storage', onStorage); };
+      demoChannel?.addEventListener?.('message', onChannel);
+      return () => {
+        listeners.delete(onChange);
+        globalThis.removeEventListener?.('storage', onStorage);
+        demoChannel?.removeEventListener?.('message', onChannel);
+      };
     },
 
     async selectPlatform(roundId, platformId) {

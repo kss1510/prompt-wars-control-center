@@ -1,13 +1,58 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { AnimatePresence, motion } from 'framer-motion';
 import { MAX_TOTAL, ROUNDS } from '../data';
-import { WavesShaderBackground } from './ui/WavesShaderBackground';
 import { createProjectorAudio } from '../lib/projectorAudio';
-import { openProjectorChannel } from '../lib/projectorChannel';
-import { resolveProjectorState, ROUND_4_DRAFT_KEY } from '../lib/projectorState';
+import {
+  openProjectorChannel,
+  ProjectorSyncState,
+  readProjectorSyncState,
+  subscribeProjectorSyncStorage,
+  writeProjectorSyncState
+} from '../lib/projectorChannel';
+import { computeTimerClock, resolveProjectorState, ROUND_4_DRAFT_KEY } from '../lib/projectorState';
 import { isRoundAccepting } from '../lib/rules';
 import { useWakeLock } from '../lib/wakeLock';
-import { Cpu, EyeSlash, SpeakerHigh, Trophy } from '@phosphor-icons/react';
+import { Cpu } from '@phosphor-icons/react';
+
+function AnimatedScore({ value, className }: { value: number; className?: string }) {
+  const target = Number(value) || 0;
+  const [display, setDisplay] = useState(target);
+  const currentRef = useRef(target);
+
+  useEffect(() => {
+    const startVal = currentRef.current;
+    if (startVal === target) return undefined;
+    const reduced = typeof window !== 'undefined' && window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
+    if (reduced || typeof window === 'undefined' || typeof window.requestAnimationFrame !== 'function') {
+      currentRef.current = target;
+      setDisplay(target);
+      return undefined;
+    }
+
+    let raf = 0;
+    const startTime = performance.now();
+    const duration = 520;
+
+    const step = (now: number) => {
+      const t = Math.min(1, (now - startTime) / duration);
+      const eased = 1 - Math.pow(1 - t, 3);
+      const next = Math.round(startVal + (target - startVal) * eased);
+      currentRef.current = next;
+      setDisplay(next);
+      if (t < 1) {
+        raf = window.requestAnimationFrame(step);
+      } else {
+        currentRef.current = target;
+        setDisplay(target);
+      }
+    };
+
+    raf = window.requestAnimationFrame(step);
+    return () => window.cancelAnimationFrame(raf);
+  }, [target]);
+
+  return <b className={className}>{display}</b>;
+}
 
 interface ConfettiCanvasProps {
   active: boolean;
@@ -68,6 +113,11 @@ function ConfettiCanvas({ active }: ConfettiCanvasProps) {
     };
 
     raf = window.requestAnimationFrame(draw);
+    const defaultAlertFallback = 'Check your team portal immediately — a new constraint has been released for Round 4!';
+    const customAlertText = activeAlert?.text && activeAlert.text !== defaultAlertFallback ? activeAlert.text : '';
+    const redAlertHeadline = customAlertText || 'ATTENTION';
+    const isLongAlertHeadline = redAlertHeadline.length > 26;
+
     return () => {
       window.cancelAnimationFrame(raf);
       window.removeEventListener('resize', resize);
@@ -78,41 +128,72 @@ function ConfettiCanvas({ active }: ConfettiCanvasProps) {
   return <canvas ref={canvasRef} className="projector-confetti" aria-hidden="true" />;
 }
 
+export interface MissionPassedPayload {
+  mode?: string;
+  teamName: string;
+  score: number;
+  hasScore?: boolean;
+}
+
 export interface StageProps {
   ctx: any;
   previewMode?: boolean;
   previewViewOverride?: string | null;
   previewRedAlert?: string | null;
+  previewMissionPassed?: MissionPassedPayload | null;
 }
 
 export function Stage({
   ctx,
   previewMode = false,
   previewViewOverride = null,
-  previewRedAlert = null
+  previewRedAlert = null,
+  previewMissionPassed = null
 }: StageProps) {
   const { d, board } = ctx;
+  const initialSyncRef = useRef<ProjectorSyncState | null>(null);
+  if (!initialSyncRef.current) {
+    initialSyncRef.current = !previewMode ? readProjectorSyncState() : null;
+  }
+  const initialSync = initialSyncRef.current;
+
   const [audioUnlocked, setAudioUnlocked] = useState(previewMode);
-  const [viewOverride, setViewOverride] = useState('auto');
+  const [isFullscreen, setIsFullscreen] = useState(() =>
+    !previewMode && typeof document !== 'undefined' ? Boolean(document.fullscreenElement) : false
+  );
+  const [viewOverride, setViewOverride] = useState(() => (!previewMode && initialSync?.viewOverride) || 'auto');
   const [bgmPlaying, setBgmPlaying] = useState(false);
-  const [volume, setVolume] = useState(0.8);
-  const [redAlert, setRedAlert] = useState<{ text: string; at: number } | null>(null);
+  const [muted, setMuted] = useState(() => (!previewMode ? Boolean(initialSync?.muted) : false));
+  const [volume, setVolume] = useState(() => (!previewMode && typeof initialSync?.volume === 'number' ? initialSync.volume : 0.8));
+  const [redAlert, setRedAlert] = useState<{ text: string; at: number } | null>(() =>
+    !previewMode && initialSync?.redAlert ? { text: initialSync.redAlert.text, at: initialSync.redAlert.at } : null
+  );
+  const [missionPassed, setMissionPassed] = useState<MissionPassedPayload | null>(() =>
+    !previewMode ? (initialSync?.missionPassed as MissionPassedPayload | null) || null : null
+  );
+  const [timerSync, setTimerSync] = useState<ProjectorSyncState['timerSync']>(() =>
+    !previewMode ? initialSync?.timerSync || null : null
+  );
   const [confetti, setConfetti] = useState(false);
   const [now, setNow] = useState(() => Date.now());
   const [scale, setScale] = useState(() => (previewMode ? 0.333 : 0.65));
 
   const viewportRef = useRef<HTMLDivElement | null>(null);
   const audioRef = useRef<ReturnType<typeof createProjectorAudio> | null>(null);
+  const missionAudioRef = useRef<HTMLAudioElement | null>(null);
+  const redAlertAudioRef = useRef<HTMLAudioElement | null>(null);
   const channelRef = useRef<ReturnType<typeof openProjectorChannel> | null>(null);
   const alertTimerRef = useRef<number | undefined>(undefined);
   const confettiTimerRef = useRef<number | undefined>(undefined);
   const warnedKeysRef = useRef<Set<string>>(new Set());
   const seenReleaseRef = useRef<string | null | undefined>(undefined);
+  const syncUpdatedAtRef = useRef<number>(!previewMode ? initialSync?.updatedAt || 0 : 0);
 
   useWakeLock(!previewMode);
 
   if (!previewMode && !audioRef.current) {
     audioRef.current = createProjectorAudio();
+    audioRef.current.setVolume(muted ? 0 : volume);
   }
 
   // Scale the fixed 1920x1080 stage canvas cleanly to fit its container.
@@ -145,10 +226,24 @@ export function Stage({
   }, [r4Brief?.update_text]);
 
   const triggerRedAlert = useCallback((customText?: string | null) => {
+    const alertText = getTwistText(customText);
+    const nowTs = Date.now();
     window.clearTimeout(alertTimerRef.current);
-    setRedAlert({ text: getTwistText(customText), at: Date.now() });
-    if (!previewMode) audioRef.current?.playSiren();
-    alertTimerRef.current = window.setTimeout(() => setRedAlert(null), 20000);
+    setRedAlert({ text: alertText, at: nowTs });
+    if (!previewMode) {
+      const next = writeProjectorSyncState({
+        redAlert: { text: alertText, at: nowTs, expiresAt: nowTs + 20000 }
+      });
+      syncUpdatedAtRef.current = next.updatedAt;
+      audioRef.current?.playSiren();
+    }
+    alertTimerRef.current = window.setTimeout(() => {
+      setRedAlert(null);
+      if (!previewMode) {
+        const cleared = writeProjectorSyncState({ redAlert: null });
+        syncUpdatedAtRef.current = cleared.updatedAt;
+      }
+    }, 20000);
   }, [getTwistText, previewMode]);
 
   const triggerFanfare = useCallback(() => {
@@ -159,31 +254,79 @@ export function Stage({
     confettiTimerRef.current = window.setTimeout(() => setConfetti(false), 12000);
   }, [previewMode]);
 
+  const stopMissionAudio = useCallback(() => {
+    const el = missionAudioRef.current;
+    if (!el) return;
+    try {
+      el.pause();
+      el.currentTime = 0;
+    } catch { /* ignore */ }
+  }, []);
+
+  const stopRedAlertAudio = useCallback(() => {
+    const el = redAlertAudioRef.current;
+    if (!el) return;
+    try {
+      el.pause();
+      el.currentTime = 0;
+    } catch { /* ignore */ }
+  }, []);
+
   const stopAllAudio = useCallback(() => {
     window.clearTimeout(alertTimerRef.current);
     window.clearTimeout(confettiTimerRef.current);
-    if (!previewMode) audioRef.current?.muteAll();
+    if (!previewMode) {
+      audioRef.current?.muteAll();
+      stopMissionAudio();
+      stopRedAlertAudio();
+      const cleared = writeProjectorSyncState({ redAlert: null });
+      syncUpdatedAtRef.current = cleared.updatedAt;
+    }
     setRedAlert(null);
     setConfetti(false);
-  }, [previewMode]);
+  }, [previewMode, stopMissionAudio, stopRedAlertAudio]);
 
   const toggleFullscreen = useCallback(() => {
     if (previewMode || typeof document === 'undefined') return;
     if (document.fullscreenElement) {
-      document.exitFullscreen?.().catch(() => {});
+      document.exitFullscreen?.().catch(() => { });
     } else {
-      document.documentElement.requestFullscreen?.().catch(() => {});
+      document.documentElement.requestFullscreen?.().catch(() => { });
     }
   }, [previewMode]);
 
-  const enableAudioAndFullscreen = useCallback(() => {
-    if (previewMode) return;
-    audioRef.current?.unlock();
-    setAudioUnlocked(true);
-    if (typeof document !== 'undefined' && !document.fullscreenElement) {
-      document.documentElement.requestFullscreen?.().catch(() => {});
+  // Try fullscreen by default on /projector mount (works in kiosk/permitted windows).
+  useEffect(() => {
+    if (previewMode || typeof document === 'undefined') return undefined;
+    if (!document.fullscreenElement) {
+      document.documentElement.requestFullscreen?.().catch(() => { });
     }
+    const onFullscreenChange = () => setIsFullscreen(Boolean(document.fullscreenElement));
+    document.addEventListener('fullscreenchange', onFullscreenChange);
+    return () => document.removeEventListener('fullscreenchange', onFullscreenChange);
   }, [previewMode]);
+
+  // Silent one-time background audio unlock + fullscreen on first pointerdown/keydown on /projector.
+  useEffect(() => {
+    if (previewMode || typeof window === 'undefined') return undefined;
+    const unlockOnce = (event: Event) => {
+      if (!audioUnlocked) {
+        audioRef.current?.unlock();
+        setAudioUnlocked(true);
+      }
+      const isToggleKey = event instanceof KeyboardEvent && event.key?.toLowerCase() === 'f';
+      if (!isToggleKey && typeof document !== 'undefined' && !document.fullscreenElement) {
+        document.documentElement.requestFullscreen?.().catch(() => { });
+      }
+    };
+    if (audioUnlocked && isFullscreen) return undefined;
+    window.addEventListener('pointerdown', unlockOnce, { once: true, passive: true });
+    window.addEventListener('keydown', unlockOnce, { once: true });
+    return () => {
+      window.removeEventListener('pointerdown', unlockOnce);
+      window.removeEventListener('keydown', unlockOnce);
+    };
+  }, [audioUnlocked, isFullscreen, previewMode]);
 
   // Tick timer smoothly.
   useEffect(() => {
@@ -198,15 +341,81 @@ export function Stage({
     if (!audio) return;
     audio.setListener(() => {
       setBgmPlaying(audio.isBgmPlaying());
-      setVolume(audio.getVolume());
     });
     return () => {
       window.clearTimeout(alertTimerRef.current);
       window.clearTimeout(confettiTimerRef.current);
+      stopMissionAudio();
+      stopRedAlertAudio();
+      missionAudioRef.current = null;
+      redAlertAudioRef.current = null;
       audio.dispose();
       audioRef.current = null;
     };
-  }, [previewMode]);
+  }, [previewMode, stopMissionAudio, stopRedAlertAudio]);
+
+  const effectiveOutputVolume = muted ? 0 : Math.max(0, Math.min(1, volume));
+
+  // Play /sounds/gta-san-andreas-mission-complete-sound-hq.mp3 when entering finale mode and stop on exit/unmount.
+  useEffect(() => {
+    if (previewMode) return undefined;
+    if (!missionPassed) {
+      stopMissionAudio();
+      return undefined;
+    }
+    stopMissionAudio();
+    if (typeof Audio === 'function') {
+      try {
+        const finaleAudio = new Audio('/sounds/gta-san-andreas-mission-complete-sound-hq.mp3');
+        finaleAudio.currentTime = 0;
+        finaleAudio.volume = effectiveOutputVolume;
+        missionAudioRef.current = finaleAudio;
+        finaleAudio.play()?.catch?.(() => { });
+      } catch {
+        // Ignore missing audio file or autoplay errors cleanly.
+      }
+    }
+    return () => {
+      stopMissionAudio();
+    };
+  }, [effectiveOutputVolume, missionPassed, previewMode, stopMissionAudio]);
+
+  // Play optional /sounds/red-alert.mp3 when entering Red Alert and stop/reset on clear/unmount.
+  useEffect(() => {
+    if (previewMode) return undefined;
+    if (!redAlert) {
+      stopRedAlertAudio();
+      return undefined;
+    }
+    stopRedAlertAudio();
+    if (typeof Audio === 'function') {
+      try {
+        const alertAudio = new Audio('/sounds/red-alert.mp3');
+        alertAudio.currentTime = 0;
+        alertAudio.volume = effectiveOutputVolume;
+        redAlertAudioRef.current = alertAudio;
+        alertAudio.play()?.catch?.(() => { });
+      } catch {
+        // Ignore missing audio file or autoplay errors cleanly.
+      }
+    }
+    return () => {
+      stopRedAlertAudio();
+    };
+  }, [effectiveOutputVolume, previewMode, redAlert, stopRedAlertAudio]);
+
+  // Keep finale and red-alert audio volumes synced with master projector volume and mute state.
+  useEffect(() => {
+    if (!previewMode) {
+      audioRef.current?.setVolume(effectiveOutputVolume);
+    }
+    if (missionAudioRef.current) {
+      missionAudioRef.current.volume = effectiveOutputVolume;
+    }
+    if (redAlertAudioRef.current) {
+      redAlertAudioRef.current.volume = effectiveOutputVolume;
+    }
+  }, [effectiveOutputVolume, previewMode]);
 
   // Watch Round 4 update_released_at for automatic Red Alert.
   useEffect(() => {
@@ -229,6 +438,7 @@ export function Stage({
 
   const effectiveViewOverride = previewMode && previewViewOverride ? previewViewOverride : viewOverride;
   const activeAlert = previewMode ? (previewRedAlert ? { text: getTwistText(previewRedAlert) } : redAlert) : redAlert;
+  const activeMissionPassed = previewMode ? (previewMissionPassed ?? missionPassed) : missionPassed;
 
   const state = useMemo(
     () => resolveProjectorState({ rounds: d.rounds, submissions: d.submissions, settings: d.settings, viewOverride: effectiveViewOverride, now }),
@@ -250,6 +460,43 @@ export function Stage({
     }
   }, [state.openRound, now, previewMode]);
 
+  const applySyncSnapshot = useCallback((sync: ProjectorSyncState | null | undefined) => {
+    if (previewMode || !sync || typeof sync !== 'object') return;
+    const incomingAt = Number(sync.updatedAt || 0);
+    if (incomingAt && incomingAt < syncUpdatedAtRef.current) return;
+    if (incomingAt) syncUpdatedAtRef.current = incomingAt;
+
+    if (sync.viewOverride && ['auto', 'timer', 'leaderboard', 'suspense'].includes(sync.viewOverride)) {
+      setViewOverride(sync.viewOverride);
+    }
+    const nextMuted = Boolean(sync.muted);
+    const nextVolume = typeof sync.volume === 'number' ? Math.max(0, Math.min(1, sync.volume)) : 0.8;
+    setMuted(nextMuted);
+    setVolume(nextVolume);
+    audioRef.current?.setVolume(nextMuted ? 0 : nextVolume);
+
+    if ('missionPassed' in sync) {
+      setMissionPassed((sync.missionPassed as MissionPassedPayload | null) || null);
+    }
+    if ('redAlert' in sync) {
+      if (sync.redAlert && (!sync.redAlert.expiresAt || sync.redAlert.expiresAt > Date.now())) {
+        setRedAlert({ text: sync.redAlert.text, at: sync.redAlert.at });
+        window.clearTimeout(alertTimerRef.current);
+        if (sync.redAlert.expiresAt) {
+          alertTimerRef.current = window.setTimeout(
+            () => setRedAlert(null),
+            Math.max(250, sync.redAlert.expiresAt - Date.now())
+          );
+        }
+      } else {
+        setRedAlert(null);
+      }
+    }
+    if ('timerSync' in sync) {
+      setTimerSync(sync.timerSync || null);
+    }
+  }, [previewMode]);
+
   const broadcastState = useCallback(() => {
     if (previewMode) return;
     channelRef.current?.postMessage({
@@ -257,24 +504,35 @@ export function Stage({
       state: {
         connected: true,
         audioUnlocked,
+        isFullscreen,
         bgmPlaying,
-        volume,
+        volume: muted ? 0 : volume,
+        muted,
         viewOverride,
         activeView: state.activeView,
         autoView: state.autoView,
         hideStandings: state.hideStandings,
         redAlert: Boolean(redAlert),
-        confetti
+        confetti,
+        missionPassed,
+        syncUpdatedAt: syncUpdatedAtRef.current
       }
     });
-  }, [previewMode, audioUnlocked, bgmPlaying, volume, viewOverride, state.activeView, state.autoView, state.hideStandings, redAlert, confetti]);
+  }, [previewMode, audioUnlocked, isFullscreen, bgmPlaying, volume, muted, viewOverride, state.activeView, state.autoView, state.hideStandings, redAlert, confetti, missionPassed]);
 
-  // BroadcastChannel remote listener (disabled in previewMode).
+  // BroadcastChannel + localStorage sync listener (disabled in previewMode).
   useEffect(() => {
     if (previewMode) return;
+    const unsubscribeStorage = subscribeProjectorSyncStorage((next) => {
+      applySyncSnapshot(next);
+    });
     const channel = openProjectorChannel();
     channelRef.current = channel;
-    if (!channel) return;
+    if (!channel) {
+      return () => {
+        unsubscribeStorage();
+      };
+    }
 
     const onMessage = (event: MessageEvent) => {
       const msg = event?.data;
@@ -282,6 +540,9 @@ export function Stage({
       switch (msg.type) {
         case 'PING':
           broadcastState();
+          break;
+        case 'SYNC_STATE':
+          if (msg.state) applySyncSnapshot(msg.state);
           break;
         case 'TOGGLE_BGM':
           audioRef.current?.toggleBgm();
@@ -302,15 +563,55 @@ export function Stage({
         case 'TEST_AUDIO':
           audioRef.current?.playTestBeep();
           break;
+        case 'TEST_MISSION_PASSED_SFX':
+          if (typeof Audio === 'function') {
+            try {
+              const sfx = new Audio('/sounds/gta-san-andreas-mission-complete-sound-hq.mp3');
+              sfx.currentTime = 0;
+              sfx.volume = effectiveOutputVolume;
+              sfx.play()?.catch?.(() => { });
+            } catch { /* ignore */ }
+          }
+          break;
+        case 'TEST_RED_ALERT_SFX':
+          audioRef.current?.playSiren();
+          if (typeof Audio === 'function') {
+            try {
+              const sfx = new Audio('/sounds/red-alert.mp3');
+              sfx.currentTime = 0;
+              sfx.volume = effectiveOutputVolume;
+              sfx.play()?.catch?.(() => { });
+            } catch { /* ignore */ }
+          }
+          break;
         case 'MUTE_ALL':
           stopAllAudio();
           break;
-        case 'SET_VOLUME':
-          audioRef.current?.setVolume(msg.volume);
+        case 'SET_VOLUME': {
+          const nextVol = Math.max(0, Math.min(1, Number(msg.volume)));
+          setMuted(nextVol === 0);
+          setVolume(nextVol);
+          audioRef.current?.setVolume(nextVol);
           break;
+        }
         case 'SET_VIEW':
           if (['auto', 'timer', 'leaderboard', 'suspense'].includes(msg.view)) {
             setViewOverride(msg.view);
+          }
+          break;
+        case 'TOGGLE_FULLSCREEN':
+          toggleFullscreen();
+          break;
+        case 'SET_MODE':
+          if (msg.mode === 'mission-passed') {
+            setMissionPassed({
+              mode: 'mission-passed',
+              teamName: msg.teamName || 'Prompt Wars Complete',
+              score: typeof msg.score === 'number' ? msg.score : 0,
+              hasScore: Boolean(msg.hasScore ?? (typeof msg.score === 'number' && msg.score > 0))
+            });
+          } else {
+            setMissionPassed(null);
           }
           break;
         default:
@@ -323,15 +624,17 @@ export function Stage({
       try { channel.postMessage({ type: 'PROJECTOR_CLOSED' }); } catch { /* ignore */ }
     };
     window.addEventListener('beforeunload', onBeforeUnload);
+    channel.postMessage({ type: 'REQUEST_STATE' });
     broadcastState();
 
     return () => {
       window.removeEventListener('beforeunload', onBeforeUnload);
+      unsubscribeStorage();
       channel.removeEventListener('message', onMessage);
       channel.close();
       channelRef.current = null;
     };
-  }, [previewMode, broadcastState, stopAllAudio, triggerFanfare, triggerRedAlert]);
+  }, [previewMode, applySyncSnapshot, broadcastState, effectiveOutputVolume, stopAllAudio, toggleFullscreen, triggerFanfare, triggerRedAlert]);
 
   // Keep /projector-control updated whenever state changes.
   useEffect(() => {
@@ -360,290 +663,240 @@ export function Stage({
 
   const timerRound = state.timerRound;
   const timerOpen = isRoundAccepting(timerRound, now);
-  const msRemaining = timerRound?.closes_at ? Math.max(0, new Date(timerRound.closes_at).getTime() - now) : 0;
-  const minutes = Math.floor(msRemaining / 60000);
-  const seconds = Math.floor((msRemaining % 60000) / 1000);
-  const isTwoMinWarning = timerOpen && msRemaining > 0 && msRemaining <= 120000;
-  const isFinalMinute = timerOpen && msRemaining > 0 && msRemaining <= 60000;
+  const timerClock = computeTimerClock(timerRound, now, previewMode ? null : timerSync);
+  const msRemaining = timerClock.msRemaining;
+  const minutes = timerClock.minutes;
+  const seconds = timerClock.seconds;
+  const isFinal30Sec = timerOpen && msRemaining > 0 && msRemaining <= 30000;
+  const isTwoMinWarning = timerOpen && msRemaining > 30000 && msRemaining <= 120000;
+  const isFinal2MinBar = timerOpen && msRemaining > 0 && msRemaining <= 120000;
   const pctSubmitted = teamsTotal > 0 ? Math.min(100, (state.timerSubmittedCount / teamsTotal) * 100) : 0;
+
+  const defaultAlertFallback = 'Check your team portal immediately — a new constraint has been released for Round 4!';
+  const customAlertText = activeAlert?.text && activeAlert.text !== defaultAlertFallback ? activeAlert.text : '';
+  const redAlertHeadline = customAlertText || 'ATTENTION';
+  const isLongAlertHeadline = redAlertHeadline.length > 26;
+
+  const redAlertActive = Boolean(activeAlert && !activeMissionPassed);
+  const fullBleedClass = previewMode ? 'is-contained' : 'is-fullbleed';
+
+  const stageOverlays = (
+    <>
+      <AnimatePresence>
+        {activeMissionPassed && (
+          <motion.div
+            key="mission-passed"
+            className={`stage-finale-overlay ${fullBleedClass}`}
+            role="status"
+            aria-live="assertive"
+            data-testid="projector-mission-passed"
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+            exit={{ opacity: 0 }}
+            transition={{ duration: 0.35, ease: 'easeOut' }}
+          >
+            <div className="stage-finale-center">
+              <motion.h1
+                className="stage-finale-title"
+                initial={{ opacity: 0 }}
+                animate={{ opacity: 1 }}
+                exit={{ opacity: 0 }}
+                transition={{ duration: 0.4, ease: 'easeOut' }}
+              >
+                mission passed!
+              </motion.h1>
+
+              <motion.p
+                className="stage-finale-respect"
+                initial={{ opacity: 0 }}
+                animate={{ opacity: 1 }}
+                exit={{ opacity: 0 }}
+                transition={{ duration: 0.4, delay: 0.3, ease: 'easeOut' }}
+              >
+                Respect + 99
+              </motion.p>
+            </div>
+          </motion.div>
+        )}
+      </AnimatePresence>
+      <AnimatePresence>
+        {redAlertActive && (
+          <motion.div
+            key="red-alert-overlay"
+            className={`stage-sq-overlay ${fullBleedClass}`}
+            role="alert"
+            aria-live="assertive"
+            data-testid="projector-red-alert"
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+            exit={{ opacity: 0 }}
+            transition={{ duration: 0.25, ease: [0.22, 1, 0.36, 1] }}
+          >
+            <motion.div
+              key={`flash-${activeAlert?.at || 'preview'}`}
+              className="stage-sq-flash"
+              aria-hidden="true"
+              initial={{ opacity: 1 }}
+              animate={{ opacity: 0 }}
+              transition={{ duration: 0.3, ease: 'easeOut' }}
+            />
+
+            <motion.div
+              className="stage-sq-hazard stage-sq-hazard-top"
+              aria-hidden="true"
+              initial={{ scaleX: 0 }}
+              animate={{ scaleX: 1 }}
+              exit={{ scaleX: 0 }}
+              transition={{ duration: 0.25, ease: [0.22, 1, 0.36, 1] }}
+            />
+            <motion.div
+              className="stage-sq-hazard stage-sq-hazard-bottom"
+              aria-hidden="true"
+              initial={{ scaleX: 0 }}
+              animate={{ scaleX: 1 }}
+              exit={{ scaleX: 0 }}
+              transition={{ duration: 0.25, ease: [0.22, 1, 0.36, 1] }}
+            />
+
+            <div className="stage-sq-center">
+              <motion.div
+                className="stage-sq-status-pill"
+                initial={{ opacity: 0, y: -12 }}
+                animate={{ opacity: 1, y: 0 }}
+                transition={{ duration: 0.3, delay: 0.08, ease: [0.22, 1, 0.36, 1] }}
+              >
+                <motion.span
+                  className="stage-sq-dot"
+                  aria-hidden="true"
+                  animate={{ opacity: [1, 0.15, 1] }}
+                  transition={{ duration: 1.05, repeat: Infinity, ease: 'easeInOut' }}
+                />
+                <span>SYSTEM OVERRIDE // ARENA PAUSED</span>
+              </motion.div>
+
+              <motion.h1
+                className={`stage-sq-headline ${isLongAlertHeadline ? 'is-custom' : ''}`}
+                initial={{ opacity: 0, scale: 0.96, y: 12 }}
+                animate={{ opacity: 1, scale: 1, y: 0 }}
+                transition={{ duration: 0.34, delay: 0.14, ease: [0.22, 1, 0.36, 1] }}
+              >
+                {redAlertHeadline}
+              </motion.h1>
+
+              <motion.p
+                className="stage-sq-subtitle"
+                initial={{ opacity: 0, y: 10 }}
+                animate={{ opacity: 1, y: 0 }}
+                transition={{ duration: 0.32, delay: 0.24, ease: [0.22, 1, 0.36, 1] }}
+              >
+                STOP TYPING IMMEDIATELY — AWAIT HOST INSTRUCTIONS
+              </motion.p>
+            </div>
+          </motion.div>
+        )}
+      </AnimatePresence>
+    </>
+  );
+
+  const boardStatusText = state.openRound
+    ? `ROUND ${String(state.openRound.id).padStart(2, '0')} • LIVE`
+    : state.closedRound
+      ? `ROUND ${String(state.closedRound.id).padStart(2, '0')} • FINALIZED`
+      : 'STANDBY';
+  const boardStatusTone = state.openRound
+    ? 'is-live'
+    : state.closedRound
+      ? 'is-finalized'
+      : 'is-standby';
+  const isDenseBoard = board.length >= 7;
 
   return (
     <div
       ref={viewportRef}
-      className={`stage-viewport ${previewMode ? 'is-preview' : 'is-fullscreen'}`}
+      className={`stage-viewport ${previewMode ? 'is-preview' : 'is-fullscreen'} ${redAlertActive ? 'is-red-alert' : ''}`}
+      onDoubleClick={!previewMode ? toggleFullscreen : undefined}
     >
-      <WavesShaderBackground className={previewMode ? 'stage-waves-mini' : 'stage-waves-fixed'} />
-      <div className={previewMode ? 'stage-scrim-mini' : 'stage-scrim'} aria-hidden="true" />
-
       {!previewMode && <ConfettiCanvas active={confetti} />}
 
-      {!previewMode && !audioUnlocked && (
-        <button
-          type="button"
-          className="projector-unlock-overlay"
-          onClick={enableAudioAndFullscreen}
-          data-testid="projector-unlock"
-        >
-          <div className="projector-unlock-card">
-            <SpeakerHigh size={44} weight="duotone" />
-            <h1>Click to Enable Audio &amp; Fullscreen</h1>
-            <p>Unlocks browser sound playback and enters wall-display mode.</p>
-          </div>
-        </button>
-      )}
+      {!previewMode && stageOverlays}
 
       <div
-        className={`stage-canvas ${activeAlert ? 'has-red-alert' : ''}`}
-        style={{ transform: `translate(-50%, -50%) scale(${scale})` }}
+        className={`stage-canvas ${previewMode ? 'is-scaled' : 'is-native-fullscreen'}`}
+        style={previewMode ? { transform: `translate(-50%, -50%) scale(${scale})` } : undefined}
       >
-        <AnimatePresence>
-          {activeAlert && (
-            <motion.div
-              className="stage-cin-overlay"
-              role="alert"
-              data-testid="projector-red-alert"
-              initial={{ opacity: 0 }}
-              animate={{ opacity: 1 }}
-              exit={{ opacity: 0 }}
-              transition={{ duration: 0.5, ease: [0.22, 1, 0.36, 1] }}
-            >
-              <motion.div
-                className="stage-cin-vignette"
-                aria-hidden="true"
-                initial={{ opacity: 0 }}
-                animate={{ opacity: [0.68, 1, 0.68] }}
-                transition={{ duration: 3.5, repeat: Infinity, ease: 'easeInOut' }}
-              />
-
-              <motion.div
-                className="stage-cin-bar stage-cin-bar-top"
-                aria-hidden="true"
-                initial={{ y: -72 }}
-                animate={{ y: 0 }}
-                exit={{ y: -72 }}
-                transition={{ duration: 0.4, delay: 0.1, ease: [0.22, 1, 0.36, 1] }}
-              >
-                <motion.div
-                  className="stage-cin-ticker-track"
-                  animate={{ x: ['0%', '-50%'] }}
-                  transition={{ duration: 22, repeat: Infinity, ease: 'linear' }}
-                >
-                  <span>
-                    ATTENTION PLAYERS &nbsp;·&nbsp; RED ALERT PROTOCOL &nbsp;·&nbsp; AWAIT HOST INSTRUCTIONS &nbsp;·&nbsp;&nbsp;
-                    ATTENTION PLAYERS &nbsp;·&nbsp; RED ALERT PROTOCOL &nbsp;·&nbsp; AWAIT HOST INSTRUCTIONS &nbsp;·&nbsp;&nbsp;
-                  </span>
-                  <span>
-                    ATTENTION PLAYERS &nbsp;·&nbsp; RED ALERT PROTOCOL &nbsp;·&nbsp; AWAIT HOST INSTRUCTIONS &nbsp;·&nbsp;&nbsp;
-                    ATTENTION PLAYERS &nbsp;·&nbsp; RED ALERT PROTOCOL &nbsp;·&nbsp; AWAIT HOST INSTRUCTIONS &nbsp;·&nbsp;&nbsp;
-                  </span>
-                </motion.div>
-              </motion.div>
-
-              <div className="stage-cin-center">
-                <div className="stage-cin-shapes" aria-hidden="true">
-                  <svg className="stage-cin-glyph" viewBox="0 0 56 56" width="56" height="56">
-                    <motion.path
-                      d="M 28 8 A 20 20 0 1 1 27.99 8 Z"
-                      fill="none"
-                      stroke="currentColor"
-                      strokeWidth="2.5"
-                      strokeLinecap="round"
-                      initial={{ pathLength: 0, opacity: 0 }}
-                      animate={{ pathLength: 1, opacity: 1 }}
-                      transition={{ duration: 0.55, delay: 0.3, ease: [0.22, 1, 0.36, 1] }}
-                    />
-                  </svg>
-                  <svg className="stage-cin-glyph" viewBox="0 0 56 56" width="56" height="56">
-                    <motion.path
-                      d="M 28 8 L 49 46 L 7 46 Z"
-                      fill="none"
-                      stroke="currentColor"
-                      strokeWidth="2.5"
-                      strokeLinecap="round"
-                      strokeLinejoin="round"
-                      initial={{ pathLength: 0, opacity: 0 }}
-                      animate={{ pathLength: 1, opacity: 1 }}
-                      transition={{ duration: 0.55, delay: 0.45, ease: [0.22, 1, 0.36, 1] }}
-                    />
-                  </svg>
-                  <svg className="stage-cin-glyph" viewBox="0 0 56 56" width="56" height="56">
-                    <motion.path
-                      d="M 9 9 H 47 V 47 H 9 Z"
-                      fill="none"
-                      stroke="currentColor"
-                      strokeWidth="2.5"
-                      strokeLinecap="round"
-                      strokeLinejoin="round"
-                      initial={{ pathLength: 0, opacity: 0 }}
-                      animate={{ pathLength: 1, opacity: 1 }}
-                      transition={{ duration: 0.55, delay: 0.6, ease: [0.22, 1, 0.36, 1] }}
-                    />
-                  </svg>
-                </div>
-
-                <motion.div
-                  className="stage-cin-laser"
-                  aria-hidden="true"
-                  initial={{ scaleX: 0, opacity: 0 }}
-                  animate={{ scaleX: 1, opacity: 1 }}
-                  transition={{ duration: 0.55, delay: 0.35, ease: [0.22, 1, 0.36, 1] }}
-                />
-
-                <div className="stage-cin-mask">
-                  <motion.p
-                    className="stage-cin-eyebrow"
-                    initial={{ y: '100%', opacity: 0 }}
-                    animate={{ y: '0%', opacity: 1 }}
-                    transition={{ duration: 0.45, delay: 0.5, ease: [0.22, 1, 0.36, 1] }}
-                  >
-                    ATTENTION PLAYERS
-                  </motion.p>
-                </div>
-
-                <div className="stage-cin-mask">
-                  <motion.h2
-                    className="stage-cin-headline"
-                    initial={{ y: '100%', opacity: 0 }}
-                    animate={{ y: '0%', opacity: 1 }}
-                    transition={{ duration: 0.5, delay: 0.62, ease: [0.22, 1, 0.36, 1] }}
-                  >
-                    RED ALERT
-                  </motion.h2>
-                </div>
-
-                <div className="stage-cin-mask">
-                  <motion.p
-                    className="stage-cin-subtitle"
-                    initial={{ y: '100%', opacity: 0 }}
-                    animate={{ y: '0%', opacity: 1 }}
-                    transition={{ duration: 0.45, delay: 0.76, ease: [0.22, 1, 0.36, 1] }}
-                  >
-                    Follow host instructions immediately
-                  </motion.p>
-                </div>
-
-                {activeAlert.text &&
-                  activeAlert.text !== 'Check your team portal immediately — a new constraint has been released for Round 4!' && (
-                    <motion.p
-                      className="stage-body stage-cin-twist"
-                      initial={{ opacity: 0, y: 14 }}
-                      animate={{ opacity: 1, y: 0 }}
-                      transition={{ duration: 0.45, delay: 0.88, ease: [0.22, 1, 0.36, 1] }}
-                    >
-                      {activeAlert.text}
-                    </motion.p>
-                  )}
-
-                <motion.div
-                  className="stage-cin-waveform"
-                  aria-hidden="true"
-                  initial={{ opacity: 0, scaleY: 0.4 }}
-                  animate={{ opacity: 1, scaleY: 1 }}
-                  transition={{ duration: 0.45, delay: 0.84, ease: [0.22, 1, 0.36, 1] }}
-                >
-                  {[0.38, 0.72, 0.96, 0.54, 0.88, 1.0, 0.68, 0.92, 0.48, 0.82, 0.62, 0.34].map((peak, i) => (
-                    <motion.span
-                      key={i}
-                      className="stage-cin-wave-bar"
-                      animate={{ scaleY: [0.24, peak] }}
-                      transition={{
-                        type: 'spring',
-                        stiffness: 160,
-                        damping: 14,
-                        repeat: Infinity,
-                        repeatType: 'mirror',
-                        delay: i * 0.08
-                      }}
-                    />
-                  ))}
-                </motion.div>
-              </div>
-
-              <motion.div
-                className="stage-cin-bar stage-cin-bar-bottom"
-                aria-hidden="true"
-                initial={{ y: 72 }}
-                animate={{ y: 0 }}
-                exit={{ y: 72 }}
-                transition={{ duration: 0.4, delay: 0.1, ease: [0.22, 1, 0.36, 1] }}
-              >
-                <motion.div
-                  className="stage-cin-ticker-track"
-                  animate={{ x: ['-50%', '0%'] }}
-                  transition={{ duration: 22, repeat: Infinity, ease: 'linear' }}
-                >
-                  <span>
-                    ATTENTION PLAYERS &nbsp;·&nbsp; RED ALERT PROTOCOL &nbsp;·&nbsp; AWAIT HOST INSTRUCTIONS &nbsp;·&nbsp;&nbsp;
-                    ATTENTION PLAYERS &nbsp;·&nbsp; RED ALERT PROTOCOL &nbsp;·&nbsp; AWAIT HOST INSTRUCTIONS &nbsp;·&nbsp;&nbsp;
-                  </span>
-                  <span>
-                    ATTENTION PLAYERS &nbsp;·&nbsp; RED ALERT PROTOCOL &nbsp;·&nbsp; AWAIT HOST INSTRUCTIONS &nbsp;·&nbsp;&nbsp;
-                    ATTENTION PLAYERS &nbsp;·&nbsp; RED ALERT PROTOCOL &nbsp;·&nbsp; AWAIT HOST INSTRUCTIONS &nbsp;·&nbsp;&nbsp;
-                  </span>
-                </motion.div>
-              </motion.div>
-            </motion.div>
-          )}
-        </AnimatePresence>
-
-        <header className="stage-top">
-          <div className="stage-brand">
-            <span className="stage-logo">PW</span>
-            <div>
-              <strong className="stage-brand-title">
-                {d.settings.event_name || 'Prompt Wars: AI Survival Arena'}
-              </strong>
-              <span className="stage-label stage-brand-sub">
-                {d.settings.venue || 'ACM GITAM AI/ML Domain'}
-              </span>
-            </div>
-          </div>
-          {!previewMode && confetti && (
-            <div className="stage-winner-badge stage-label">
-              <Trophy size={26} weight="duotone" />
-              <span>Winner reveal</span>
-            </div>
-          )}
-        </header>
+        {previewMode && stageOverlays}
 
         <main className="stage-main">
-          {state.activeView === 'timer' && (
-            <section className="stage-timer-view" data-testid="projector-timer">
-              <p className="stage-label stage-eyebrow">
-                {timerRound ? `Round ${timerRound.id} · ${timerRound.name}` : 'Event timer'}
-              </p>
-              <div
-                className={`stage-timer ${isFinalMinute ? 'critical' : isTwoMinWarning ? 'warning' : ''} ${!timerOpen ? 'idle' : ''}`}
-                aria-label="Round countdown"
-              >
-                {timerOpen ? `${String(minutes).padStart(2, '0')}:${String(seconds).padStart(2, '0')}` : '00:00'}
-              </div>
-              {!timerOpen && (
-                <p className="stage-body stage-substatus">
-                  {timerRound?.status === 'closed' ? 'Round closed' : 'Waiting for round to open'}
-                </p>
-              )}
-              <div className="stage-progress-card">
-                <div className="stage-progress-head">
-                  <span className="stage-label">Submissions</span>
-                  <strong className="stage-body stage-tabular">
-                    {state.timerSubmittedCount} / {teamsTotal} teams submitted
-                  </strong>
+          {state.activeView === 'timer' && (() => {
+            const timerTone = !timerOpen
+              ? 'is-closed'
+              : redAlertActive || isFinal30Sec
+                ? 'is-critical'
+                : isTwoMinWarning
+                  ? 'is-warning'
+                  : 'is-live';
+            const timerStatusLabel = !timerOpen
+              ? 'ROUND CLOSED'
+              : redAlertActive || isFinal30Sec
+                ? 'FINAL 30 SEC'
+                : isTwoMinWarning
+                  ? 'FINAL 2 MIN'
+                  : 'LIVE';
+            const timerHeaderTitle = timerRound
+              ? `ROUND ${String(timerRound.id).padStart(2, '0')} · ${timerRound.name}`
+              : 'EVENT TIMER';
+            const trackTone = !timerOpen ? 'is-closed' : isFinal2MinBar ? 'is-warning' : 'is-live';
+            return (
+              <section className="stage-timer-view" data-testid="projector-timer">
+                <div className="stage-timer-head">
+                  <div className="stage-board-title-group">
+                    <p className="stage-event-eyebrow">PROMPT WARS • ACM GITAM</p>
+                    <h1 className="stage-board-title">{timerHeaderTitle}</h1>
+                  </div>
+                  <div className={`stage-board-status ${timerTone}`}>
+                    <span className="stage-board-dot-wrap" aria-hidden="true">
+                      {timerOpen && <span className="stage-board-dot-ping" />}
+                      <span className="stage-board-status-dot" />
+                    </span>
+                    <span>{timerStatusLabel}</span>
+                  </div>
                 </div>
-                <div className="stage-progress-track">
-                  <span style={{ width: `${pctSubmitted}%` }} />
+
+                <div className="stage-timer-center">
+                  <div
+                    className={`stage-timer ${timerTone}`}
+                    aria-label="Round countdown"
+                  >
+                    {timerOpen ? `${String(minutes).padStart(2, '0')}:${String(seconds).padStart(2, '0')}` : '00:00'}
+                  </div>
+                  {!timerOpen && (
+                    <p className="stage-timer-substatus">TIME&apos;S UP · SUBMISSIONS LOCKED</p>
+                  )}
+                  {timerRound?.id === 4 && r4Brief?.update_released_at && r4Brief?.update_text && (
+                    <div className="stage-body stage-twist-strip">
+                      <b>Breaking update:</b> {r4Brief.update_text}
+                    </div>
+                  )}
                 </div>
-              </div>
-              {timerRound?.id === 4 && r4Brief?.update_released_at && r4Brief?.update_text && (
-                <div className="stage-body stage-twist-strip">
-                  <b>Breaking update:</b> {r4Brief.update_text}
+
+                <div className="stage-progress-card">
+                  <div className="stage-progress-head">
+                    <span className="stage-progress-label">SUBMISSIONS</span>
+                    <strong className="stage-progress-count stage-tabular">
+                      {state.timerSubmittedCount} / {teamsTotal}
+                    </strong>
+                  </div>
+                  <div className={`stage-progress-track ${trackTone}`}>
+                    <span style={{ width: `${pctSubmitted}%` }} />
+                  </div>
                 </div>
-              )}
-            </section>
-          )}
+              </section>
+            );
+          })()}
 
           {state.activeView === 'closed' && (
             <section className="stage-status-view" data-testid="projector-closed">
+              <p className="stage-event-eyebrow">PROMPT WARS • ACM GITAM</p>
               <div className="stage-label stage-status-pill">
                 <Cpu size={28} weight="duotone" />
                 <span>Round {state.closedRound?.id || ''}</span>
@@ -657,61 +910,117 @@ export function Stage({
             </section>
           )}
 
-          {state.activeView === 'suspense' && (
-            <section className="stage-status-view suspense" data-testid="projector-suspense">
-              <div className="stage-label stage-status-pill suspense">
-                <EyeSlash size={28} weight="duotone" />
-                <span>Standings locked</span>
+          {state.activeView === 'standby' && (
+            <section className="stage-suspense-view" data-testid="projector-standby">
+              <div className="stage-suspense-head">
+                <p className="stage-event-eyebrow">PROMPT WARS • ACM GITAM</p>
+                <div className="stage-board-status is-live is-slow-pulse">
+                  <span className="stage-board-dot-wrap" aria-hidden="true">
+                    <span className="stage-board-dot-ping" />
+                    <span className="stage-board-status-dot" />
+                  </span>
+                  <span>STANDBY</span>
+                </div>
               </div>
-              <h1 className="stage-title stage-balance">Standings hidden — final reveal soon</h1>
-              <p className="stage-body stage-status-desc">
-                Final results and tie-breaks will be revealed on stage.
-              </p>
+
+              <div className="stage-suspense-center">
+                <h1 className="stage-suspense-title">EVENT STARTING SOON</h1>
+                <p className="stage-suspense-subline">STAND BY FOR ROUND 01</p>
+              </div>
+
+              <div className="stage-suspense-spacer" aria-hidden="true" />
+            </section>
+          )}
+
+          {state.activeView === 'suspense' && (
+            <section className="stage-suspense-view" data-testid="projector-suspense">
+              <div className="stage-suspense-glow" aria-hidden="true" />
+
+              <div className="stage-suspense-head">
+                <p className="stage-event-eyebrow">PROMPT WARS • ACM GITAM</p>
+                <div className="stage-board-status is-warning is-slow-pulse">
+                  <span className="stage-board-dot-wrap" aria-hidden="true">
+                    <span className="stage-board-dot-ping" />
+                    <span className="stage-board-status-dot" />
+                  </span>
+                  <span>STANDINGS LOCKED</span>
+                </div>
+              </div>
+
+              <div className="stage-suspense-center">
+                <h1 className="stage-suspense-title">FINAL REVEAL SOON</h1>
+                <p className="stage-suspense-subline">FINAL RESULTS &amp; TIE-BREAKS ON STAGE</p>
+              </div>
+
+              <div className="stage-suspense-spacer" aria-hidden="true" />
             </section>
           )}
 
           {state.activeView === 'leaderboard' && (
-            <section className="stage-board-view" data-testid="projector-leaderboard">
+            <section className={`stage-board-view ${isDenseBoard ? 'is-dense' : ''}`} data-testid="projector-leaderboard">
               <div className="stage-board-head">
-                <h1 className="stage-heading stage-balance">Leaderboard</h1>
-                <div className="stage-label stage-max-pill stage-tabular">
-                  <Trophy size={24} weight="duotone" />
-                  <span>Max {MAX_TOTAL} pts</span>
+                <div className="stage-board-title-group">
+                  <p className="stage-event-eyebrow">PROMPT WARS • ACM GITAM</p>
+                  <h1 className="stage-board-title">LIVE STANDINGS</h1>
+                </div>
+                <div className={`stage-board-status ${boardStatusTone}`}>
+                  <span className="stage-board-dot-wrap" aria-hidden="true">
+                    {boardStatusTone === 'is-live' && <span className="stage-board-dot-ping" />}
+                    <span className="stage-board-status-dot" />
+                  </span>
+                  <span>{boardStatusText}</span>
                 </div>
               </div>
+
+              {board.length > 0 && (
+                <div className="stage-board-cols" aria-hidden="true">
+                  <span className="stage-col-rank">#</span>
+                  <span>TEAM</span>
+                  {ROUNDS.map((r) => (
+                    <span key={r.id} className="stage-col-num">
+                      R{r.id}
+                    </span>
+                  ))}
+                  <span className="stage-col-total">TOTAL</span>
+                </div>
+              )}
+
               <div className="stage-board-list">
-                {board.map((team: any) => (
-                  <div
-                    key={team.id}
-                    className={`stage-board-row ${team.rank === 1 && team.score > 0 ? 'leader' : ''}`}
-                  >
-                    <div className="stage-rank stage-tabular">
-                      {String(team.rank)}
-                    </div>
-                    <div className="stage-team-col">
-                      <strong className="stage-row-name" title={team.name}>
-                        {team.name}
-                      </strong>
-                      <div className="stage-round-chips stage-tabular">
-                        {ROUNDS.map((r) => (
-                          <span key={r.id}>
-                            R{r.id}: {team.rounds[r.id]}
-                          </span>
-                        ))}
-                        {team.tied && <span className="tied">Tied</span>}
+                {board.map((team: any) => {
+                  const hasPoints = Number(team.score) > 0;
+                  const rankTier = hasPoints && team.rank <= 3 ? `rank-${team.rank}` : 'rank-neutral';
+                  const pct = Math.min(100, Math.max(0, (Number(team.score) / MAX_TOTAL) * 100));
+                  return (
+                    <motion.div
+                      key={team.id}
+                      layout
+                      transition={{ type: 'spring', stiffness: 320, damping: 32 }}
+                      className={`stage-board-row ${rankTier}`}
+                    >
+                      <div
+                        className="stage-board-fill"
+                        style={{ width: `${pct}%` }}
+                        aria-hidden="true"
+                      />
+                      <div className="stage-rank stage-tabular">
+                        {String(team.rank)}
                       </div>
-                    </div>
-                    <div className="stage-bar-col">
-                      <div className="stage-mini-bar">
-                        <span style={{ width: `${Math.min(100, (team.score / MAX_TOTAL) * 100)}%` }} />
+                      <div className="stage-team-col">
+                        <strong className="stage-row-name" title={team.name}>
+                          {team.name}
+                        </strong>
                       </div>
-                    </div>
-                    <div className="stage-score-col stage-tabular">
-                      <b className="stage-score">{team.score}</b>
-                      <small className="stage-body">/ {MAX_TOTAL}</small>
-                    </div>
-                  </div>
-                ))}
+                      {ROUNDS.map((r) => (
+                        <div key={r.id} className="stage-round-cell stage-tabular">
+                          {team.rounds[r.id]}
+                        </div>
+                      ))}
+                      <div className="stage-score-col stage-tabular">
+                        <AnimatedScore value={team.score} className="stage-score" />
+                      </div>
+                    </motion.div>
+                  );
+                })}
                 {!board.length && (
                   <div className="stage-body stage-empty">No teams registered yet.</div>
                 )}

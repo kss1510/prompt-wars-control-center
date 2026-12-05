@@ -119,11 +119,12 @@ export default function App() {
     return api.auth.onChange(next => { setSession(next); setAuthChecked(true); if (!next) { setD(null); setLoading(false); setPage('overview'); } });
   }, []);
   useEffect(() => { if (session?.user) loadData(); }, [session?.user?.id, loadData]);
-  // One score save emits several change events; coalesce them so ~60 open browsers reload once, not six times.
+  // One score save emits several change events; coalesce them in Supabase mode while keeping Demo mode near-instant.
   useEffect(() => {
     if (!session) return;
     let timer = null;
-    const stop = api.subscribe(() => { clearTimeout(timer); timer = setTimeout(() => loadData(), 600); });
+    const delay = api?.mode === 'demo' ? 40 : 600;
+    const stop = api.subscribe(() => { clearTimeout(timer); timer = setTimeout(() => loadData(), delay); });
     return () => { clearTimeout(timer); stop(); };
   }, [session?.user?.id, loadData]);
 

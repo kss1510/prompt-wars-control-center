@@ -2,10 +2,19 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { LimelightNav } from '../components/ui/LimelightNav';
 import { Stage } from '../components/Stage';
 import { createProjectorAudio } from '../lib/projectorAudio';
-import { openProjectorChannel } from '../lib/projectorChannel';
-import { resolveProjectorState } from '../lib/projectorState';
 import {
+  openProjectorChannel,
+  readProjectorSyncState,
+  subscribeProjectorSyncStorage,
+  writeProjectorSyncState
+} from '../lib/projectorChannel';
+import { computeTimerClock, resolveProjectorState } from '../lib/projectorState';
+import {
+  ArrowCounterClockwise,
   ClockCountdown,
+  CornersIn,
+  CornersOut,
+  Crown,
   EyeSlash,
   Heartbeat,
   MusicNotes,
@@ -41,47 +50,160 @@ export function ProjectorControl({ ctx }) {
   const { d } = ctx;
   const channelRef = useRef(null);
   const localAudioRef = useRef(null);
+  const localMissionAudioRef = useRef(null);
+  const projectorWinRef = useRef(null);
+  const previewStageRef = useRef(null);
   const cueTimerRef = useRef(null);
   const alertPreviewTimerRef = useRef(null);
+  const fullscreenHintTimerRef = useRef(null);
   const prevVolumeRef = useRef(80);
+  const initialSyncRef = useRef(null);
+  if (!initialSyncRef.current) {
+    initialSyncRef.current = readProjectorSyncState();
+  }
+  const initialSync = initialSyncRef.current;
+  const lastSyncAtRef = useRef(initialSync.updatedAt || 0);
 
-  const [volume, setVolume] = useState(80);
-  const [viewOverride, setViewOverride] = useState('auto');
+  const [volume, setVolume] = useState(() => {
+    const pct = Math.round((initialSync.volume ?? 0.8) * 100);
+    if (pct > 0) prevVolumeRef.current = pct;
+    return initialSync.muted ? 0 : pct;
+  });
+  const [viewOverride, setViewOverride] = useState(() => initialSync.viewOverride || 'auto');
   const [projectorState, setProjectorState] = useState(null);
   const [localBgm, setLocalBgm] = useState(false);
   const [activeCue, setActiveCue] = useState(null);
-  const [previewAlert, setPreviewAlert] = useState(null);
+  const [previewAlert, setPreviewAlert] = useState(() => initialSync.redAlert?.text || null);
+  const [missionPassed, setMissionPassed] = useState(() => initialSync.missionPassed || null);
   const [audioHint, setAudioHint] = useState('');
+  const [fullscreenHint, setFullscreenHint] = useState('');
+  const [previewFullscreen, setPreviewFullscreen] = useState(false);
+  const [now, setNow] = useState(() => Date.now());
 
   if (!localAudioRef.current) {
     localAudioRef.current = createProjectorAudio();
+    localAudioRef.current.setVolume(volume / 100);
   }
+
+  // Tick live timer preview smoothly so timerSync and preview countdown never stall.
+  useEffect(() => {
+    const id = window.setInterval(() => setNow(Date.now()), 250);
+    return () => window.clearInterval(id);
+  }, []);
+
+  const previewState = useMemo(
+    () => resolveProjectorState({ rounds: d.rounds, submissions: d.submissions, settings: d.settings, viewOverride, now }),
+    [d.rounds, d.submissions, d.settings, viewOverride, now]
+  );
+
+  const applySyncSnapshot = useCallback((sync) => {
+    if (!sync || typeof sync !== 'object') return;
+    if (sync.updatedAt && sync.updatedAt < lastSyncAtRef.current) return;
+    if (sync.updatedAt) lastSyncAtRef.current = sync.updatedAt;
+    if (sync.viewOverride) setViewOverride(sync.viewOverride);
+    if (typeof sync.volume === 'number') {
+      const pct = Math.max(0, Math.min(100, Math.round(sync.volume * 100)));
+      if (pct > 0) prevVolumeRef.current = pct;
+      const nextVol = sync.muted ? 0 : pct;
+      setVolume(nextVol);
+      localAudioRef.current?.setVolume(nextVol / 100);
+      if (localMissionAudioRef.current) {
+        localMissionAudioRef.current.volume = nextVol / 100;
+      }
+    }
+    if ('missionPassed' in sync) {
+      setMissionPassed(sync.missionPassed || null);
+    }
+    if ('redAlert' in sync) {
+      setPreviewAlert(sync.redAlert?.text || null);
+    }
+  }, []);
+
+  const buildCurrentSyncSnapshot = useCallback(() => {
+    const currentNow = Date.now();
+    const currentClock = computeTimerClock(previewState.timerRound, currentNow);
+    const existing = readProjectorSyncState(globalThis.localStorage, currentNow);
+    return {
+      ...existing,
+      viewOverride,
+      volume: volume > 0 ? volume / 100 : (prevVolumeRef.current || 80) / 100,
+      muted: volume === 0,
+      missionPassed,
+      redAlert: previewAlert ? (existing.redAlert || { text: previewAlert, at: currentNow, expiresAt: currentNow + 20000 }) : null,
+      timerSync: previewState.timerRound
+        ? {
+            roundId: previewState.timerRound.id,
+            status: previewState.timerRound.status,
+            endsAt: currentClock.endsAt,
+            remainingSeconds: currentClock.remainingSeconds,
+            updatedAt: currentNow
+          }
+        : null,
+      updatedAt: lastSyncAtRef.current || existing.updatedAt || currentNow
+    };
+  }, [missionPassed, previewAlert, previewState.timerRound, viewOverride, volume]);
+
+  const snapshotRef = useRef(buildCurrentSyncSnapshot);
+  snapshotRef.current = buildCurrentSyncSnapshot;
 
   useEffect(() => {
     const channel = openProjectorChannel();
     channelRef.current = channel;
-    if (!channel) return;
+
+    const unsubscribeStorage = subscribeProjectorSyncStorage((next) => {
+      applySyncSnapshot(next);
+    });
+
+    if (!channel) {
+      return () => {
+        unsubscribeStorage();
+      };
+    }
 
     const onMessage = (event) => {
       const msg = event?.data;
       if (!msg || typeof msg !== 'object') return;
-      if (msg.type === 'PROJECTOR_STATE') {
+      if (msg.type === 'REQUEST_STATE') {
+        try {
+          channel.postMessage({ type: 'SYNC_STATE', state: snapshotRef.current() });
+        } catch { /* ignore */ }
+      } else if (msg.type === 'SYNC_STATE' && msg.state) {
+        applySyncSnapshot(msg.state);
+      } else if (msg.type === 'PROJECTOR_STATE') {
         setProjectorState(msg.state || null);
         if (msg.state?.connected) {
           setAudioHint('');
           setLocalBgm(false);
           localAudioRef.current?.pauseBgm();
+          if (localMissionAudioRef.current) {
+            try {
+              localMissionAudioRef.current.pause();
+              localMissionAudioRef.current.currentTime = 0;
+            } catch { /* ignore */ }
+          }
         }
-        if (typeof msg.state?.volume === 'number') {
-          const pct = Math.round(msg.state.volume * 100);
-          setVolume(pct);
-          if (pct > 0) prevVolumeRef.current = pct;
+        const incomingAt = Number(msg.state?.syncUpdatedAt || 0);
+        if (incomingAt > lastSyncAtRef.current) {
+          lastSyncAtRef.current = incomingAt;
+          if (typeof msg.state?.volume === 'number') {
+            const pct = Math.round(msg.state.volume * 100);
+            if (pct > 0) prevVolumeRef.current = pct;
+            setVolume(msg.state?.muted ? 0 : pct);
+          }
+          if (msg.state?.viewOverride) {
+            setViewOverride(msg.state.viewOverride);
+          }
+          if ('missionPassed' in (msg.state || {})) {
+            setMissionPassed(msg.state.missionPassed || null);
+          }
         }
-        if (msg.state?.viewOverride) {
-          setViewOverride(msg.state.viewOverride);
+        if (msg.state?.isFullscreen) {
+          window.clearTimeout(fullscreenHintTimerRef.current);
+          setFullscreenHint('');
         }
       } else if (msg.type === 'PROJECTOR_CLOSED') {
         setProjectorState(null);
+        setFullscreenHint('');
       }
     };
 
@@ -94,17 +216,57 @@ export function ProjectorControl({ ctx }) {
     return () => {
       window.clearTimeout(cueTimerRef.current);
       window.clearTimeout(alertPreviewTimerRef.current);
+      window.clearTimeout(fullscreenHintTimerRef.current);
       window.clearInterval(pingTimer);
+      unsubscribeStorage();
       channel.removeEventListener('message', onMessage);
       channel.close();
       channelRef.current = null;
+      if (localMissionAudioRef.current) {
+        try {
+          localMissionAudioRef.current.pause();
+          localMissionAudioRef.current.currentTime = 0;
+        } catch { /* ignore */ }
+        localMissionAudioRef.current = null;
+      }
       localAudioRef.current?.dispose();
     };
-  }, []);
+  }, [applySyncSnapshot]);
 
   const send = useCallback((payload) => {
     channelRef.current?.postMessage(payload);
   }, []);
+
+  const commitSyncPatch = useCallback((patch, channelMessage = null) => {
+    const next = writeProjectorSyncState(patch);
+    lastSyncAtRef.current = next.updatedAt;
+    channelRef.current?.postMessage({ type: 'SYNC_STATE', state: next });
+    if (channelMessage) {
+      channelRef.current?.postMessage(channelMessage);
+    }
+    return next;
+  }, []);
+
+  // Broadcast live timer updates whenever Round tracker starts/pauses/resets/closes a round timer.
+  const timerRoundId = previewState.timerRound?.id ?? null;
+  const timerRoundStatus = previewState.timerRound?.status ?? null;
+  const timerRoundClosesAt = previewState.timerRound?.closes_at ?? null;
+  const timerRoundStartedAt = previewState.timerRound?.started_at ?? null;
+  useEffect(() => {
+    const clock = computeTimerClock(previewState.timerRound, Date.now());
+    const nextTimerSync = timerRoundId
+      ? {
+          roundId: timerRoundId,
+          status: timerRoundStatus,
+          endsAt: clock.endsAt,
+          remainingSeconds: clock.remainingSeconds,
+          updatedAt: Date.now()
+        }
+      : null;
+    const next = writeProjectorSyncState({ timerSync: nextTimerSync });
+    lastSyncAtRef.current = next.updatedAt;
+    channelRef.current?.postMessage({ type: 'SYNC_STATE', state: next });
+  }, [timerRoundId, timerRoundStatus, timerRoundClosesAt, timerRoundStartedAt]);
 
   const flashCue = useCallback((cue, durationMs = 4500) => {
     window.clearTimeout(cueTimerRef.current);
@@ -112,16 +274,74 @@ export function ProjectorControl({ ctx }) {
     cueTimerRef.current = window.setTimeout(() => setActiveCue(null), durationMs);
   }, []);
 
+  useEffect(() => {
+    if (typeof document === 'undefined') return undefined;
+    const onFullscreenChange = () => {
+      setPreviewFullscreen(Boolean(previewStageRef.current && document.fullscreenElement === previewStageRef.current));
+    };
+    document.addEventListener('fullscreenchange', onFullscreenChange);
+    return () => document.removeEventListener('fullscreenchange', onFullscreenChange);
+  }, []);
+
+  const connected = Boolean(projectorState?.connected);
+  const stageFullscreen = connected ? Boolean(projectorState?.isFullscreen) : previewFullscreen;
+
   const launchProjector = () => {
-    window.open('/projector', '_blank');
+    try {
+      const win = window.open('/projector', 'prompt-wars-projector');
+      if (win) projectorWinRef.current = win;
+    } catch {
+      window.open('/projector', '_blank');
+    }
   };
+
+  const toggleProjectorFullscreen = useCallback(() => {
+    window.clearTimeout(fullscreenHintTimerRef.current);
+    setFullscreenHint('');
+    if (connected) {
+      const targetWin = projectorWinRef.current && !projectorWinRef.current.closed ? projectorWinRef.current : null;
+      if (targetWin) {
+        try {
+          const doc = targetWin.document;
+          if (doc?.fullscreenElement) {
+            doc.exitFullscreen?.().catch(() => {});
+          } else {
+            doc?.documentElement?.requestFullscreen?.().catch(() => {});
+          }
+          targetWin.focus?.();
+        } catch { /* ignore */ }
+      }
+      send({ type: 'TOGGLE_FULLSCREEN' });
+      const wasFullscreen = Boolean(projectorState?.isFullscreen);
+      fullscreenHintTimerRef.current = window.setTimeout(() => {
+        if (!wasFullscreen) {
+          setFullscreenHint('Click once or press F on the /projector tab if your browser blocked cross-tab fullscreen.');
+        }
+      }, 250);
+      return;
+    }
+    if (typeof document === 'undefined') return;
+    const previewEl = previewStageRef.current;
+    if (!previewEl) return;
+    if (document.fullscreenElement === previewEl) {
+      document.exitFullscreen?.().catch(() => {});
+    } else {
+      previewEl.requestFullscreen?.().catch(() => {});
+    }
+  }, [connected, projectorState?.isFullscreen, send]);
 
   const handleVolumeChange = (nextPct) => {
     const clamped = Math.max(0, Math.min(100, Number(nextPct)));
     if (clamped > 0) prevVolumeRef.current = clamped;
     setVolume(clamped);
     localAudioRef.current?.setVolume(clamped / 100);
-    send({ type: 'SET_VOLUME', volume: clamped / 100 });
+    if (localMissionAudioRef.current) {
+      localMissionAudioRef.current.volume = clamped / 100;
+    }
+    commitSyncPatch(
+      { volume: clamped / 100, muted: clamped === 0 },
+      { type: 'SET_VOLUME', volume: clamped / 100 }
+    );
   };
 
   const handleQuickMuteToggle = () => {
@@ -135,18 +355,55 @@ export function ProjectorControl({ ctx }) {
 
   const handleViewOverride = (nextView) => {
     setViewOverride(nextView);
-    send({ type: 'SET_VIEW', view: nextView });
+    commitSyncPatch({ viewOverride: nextView }, { type: 'SET_VIEW', view: nextView });
   };
 
-  const previewState = useMemo(
-    () => resolveProjectorState({ rounds: d.rounds, submissions: d.submissions, settings: d.settings, viewOverride }),
-    [d.rounds, d.submissions, d.settings, viewOverride]
-  );
-
-  const connected = Boolean(projectorState?.connected);
   const bgmPlaying = connected ? Boolean(projectorState?.bgmPlaying) : localBgm;
+  const topWinner = useMemo(() => {
+    const leader = ctx.board?.[0];
+    if (leader && Number(leader.score) > 0) {
+      return { teamName: leader.name, score: Number(leader.score), hasScore: true };
+    }
+    return { teamName: 'Prompt Wars Complete', score: 0, hasScore: false };
+  }, [ctx.board]);
 
-  const STAGE_AUDIO_HINT = 'Open Launch Projector & click Enable Audio on the projector tab to hear stage audio';
+  const STAGE_AUDIO_HINT = 'Open Launch Projector to play audio on the venue display';
+
+  const stopLocalMissionAudio = useCallback(() => {
+    const el = localMissionAudioRef.current;
+    if (!el) return;
+    try {
+      el.pause();
+      el.currentTime = 0;
+    } catch { /* ignore */ }
+  }, []);
+
+  const handleTriggerMissionPassed = useCallback(() => {
+    const payload = {
+      mode: 'mission-passed',
+      teamName: topWinner.teamName,
+      score: topWinner.score,
+      hasScore: topWinner.hasScore
+    };
+    setMissionPassed(payload);
+    commitSyncPatch({ missionPassed: payload }, { type: 'SET_MODE', ...payload });
+    if (!connected && typeof Audio === 'function') {
+      stopLocalMissionAudio();
+      try {
+        const finaleAudio = new Audio('/sounds/gta-san-andreas-mission-complete-sound-hq.mp3');
+        finaleAudio.currentTime = 0;
+        finaleAudio.volume = Math.max(0, Math.min(1, volume / 100));
+        localMissionAudioRef.current = finaleAudio;
+        finaleAudio.play()?.catch?.(() => {});
+      } catch { /* ignore */ }
+    }
+  }, [commitSyncPatch, connected, stopLocalMissionAudio, topWinner, volume]);
+
+  const handleClearMissionPassed = useCallback(() => {
+    setMissionPassed(null);
+    stopLocalMissionAudio();
+    commitSyncPatch({ missionPassed: null }, { type: 'SET_MODE', mode: null });
+  }, [commitSyncPatch, stopLocalMissionAudio]);
 
   const handleMuteAll = useCallback(() => {
     window.clearTimeout(cueTimerRef.current);
@@ -155,9 +412,10 @@ export function ProjectorControl({ ctx }) {
     setActiveCue(null);
     setPreviewAlert(null);
     setAudioHint('');
+    stopLocalMissionAudio();
     localAudioRef.current?.muteAll();
-    send({ type: 'MUTE_ALL' });
-  }, [send]);
+    commitSyncPatch({ redAlert: null }, { type: 'MUTE_ALL' });
+  }, [commitSyncPatch, stopLocalMissionAudio]);
 
   const handleToggleBgm = useCallback(() => {
     send({ type: 'TOGGLE_BGM' });
@@ -196,17 +454,22 @@ export function ProjectorControl({ ctx }) {
 
   const handleRedAlert = useCallback(() => {
     const twist = ctx.briefFor(4)?.update_text || '';
+    const alertText = twist || 'Check your team portal immediately — a new constraint has been released for Round 4!';
+    const nowTs = Date.now();
     window.clearTimeout(alertPreviewTimerRef.current);
-    setPreviewAlert(twist || 'Check your team portal immediately — a new constraint has been released for Round 4!');
+    setPreviewAlert(alertText);
     alertPreviewTimerRef.current = window.setTimeout(() => setPreviewAlert(null), 8000);
-    send({ type: 'TRIGGER_RED_ALERT', text: twist });
+    commitSyncPatch(
+      { redAlert: { text: alertText, at: nowTs, expiresAt: nowTs + 20000 } },
+      { type: 'TRIGGER_RED_ALERT', text: twist }
+    );
     if (!connected) {
       setAudioHint(STAGE_AUDIO_HINT);
       localAudioRef.current?.unlock();
       localAudioRef.current?.setVolume(volume / 100);
       localAudioRef.current?.playSiren();
     }
-  }, [connected, ctx, send, volume]);
+  }, [commitSyncPatch, connected, ctx, volume]);
 
   const handleTestAudio = useCallback(() => {
     localAudioRef.current?.unlock();
@@ -214,6 +477,35 @@ export function ProjectorControl({ ctx }) {
     localAudioRef.current?.playTestBeep();
     send({ type: 'TEST_AUDIO' });
   }, [send, volume]);
+
+  const handleTestMissionPassedSfx = useCallback(() => {
+    send({ type: 'TEST_MISSION_PASSED_SFX' });
+    if (!connected && typeof Audio === 'function') {
+      try {
+        const sfx = new Audio('/sounds/gta-san-andreas-mission-complete-sound-hq.mp3');
+        sfx.currentTime = 0;
+        sfx.volume = Math.max(0, Math.min(1, volume / 100));
+        sfx.play()?.catch?.(() => {});
+      } catch { /* ignore */ }
+    }
+  }, [connected, send, volume]);
+
+  const handleTestRedAlertSfx = useCallback(() => {
+    send({ type: 'TEST_RED_ALERT_SFX' });
+    if (!connected) {
+      localAudioRef.current?.unlock();
+      localAudioRef.current?.setVolume(volume / 100);
+      localAudioRef.current?.playSiren();
+      if (typeof Audio === 'function') {
+        try {
+          const sfx = new Audio('/sounds/red-alert.mp3');
+          sfx.currentTime = 0;
+          sfx.volume = Math.max(0, Math.min(1, volume / 100));
+          sfx.play()?.catch?.(() => {});
+        } catch { /* ignore */ }
+      }
+    }
+  }, [connected, send, volume]);
 
   useEffect(() => {
     const onKeyDown = (event) => {
@@ -258,17 +550,36 @@ export function ProjectorControl({ ctx }) {
               {connected
                 ? projectorState.audioUnlocked
                   ? 'Live · Audio ready'
-                  : 'Live · Click display to unlock audio'
+                  : 'Live · Audio standby'
                 : 'No display connected'}
             </span>
           </span>
         </div>
 
-        <button type="button" className="pc-btn-primary" onClick={launchProjector}>
-          <ProjectorScreenChart size={17} weight="duotone" />
-          <span>Launch Projector</span>
-        </button>
+        <div className="pc-header-actions">
+          <button
+            type="button"
+            className="pc-btn-secondary"
+            onClick={toggleProjectorFullscreen}
+            aria-pressed={stageFullscreen}
+            title={connected ? 'Toggle /projector display fullscreen' : 'Fullscreen the projection stage view'}
+          >
+            {stageFullscreen ? <CornersIn size={17} weight="duotone" /> : <CornersOut size={17} weight="duotone" />}
+            <span>{stageFullscreen ? 'Exit Projector Fullscreen' : 'Fullscreen Projector'}</span>
+          </button>
+
+          <button type="button" className="pc-btn-primary" onClick={launchProjector}>
+            <ProjectorScreenChart size={17} weight="duotone" />
+            <span>Launch Projector</span>
+          </button>
+        </div>
       </header>
+
+      {fullscreenHint && !stageFullscreen && (
+        <div className="pc-audio-hint" role="status">
+          <span>{fullscreenHint}</span>
+        </div>
+      )}
 
       <section className="pc-card pc-onair" aria-label="On air status and mode">
         <div className="pc-onair-bar">
@@ -296,6 +607,14 @@ export function ProjectorControl({ ctx }) {
         <div className="pc-section-head">
           <h2>Audio</h2>
           <div className="pc-section-actions">
+            <button
+              type="button"
+              className={`pc-btn-ghost ${volume === 0 ? 'is-muted' : ''}`}
+              onClick={handleQuickMuteToggle}
+            >
+              {volume === 0 ? <SpeakerSlash size={15} weight="duotone" /> : <SpeakerHigh size={15} weight="duotone" />}
+              <span>{volume === 0 ? 'Unmute Stage' : 'Mute Stage'}</span>
+            </button>
             <button type="button" className="pc-btn-ghost" onClick={handleTestAudio}>
               <Waveform size={15} weight="duotone" />
               <span>Test Audio</span>
@@ -309,6 +628,17 @@ export function ProjectorControl({ ctx }) {
               <span>Mute All</span>
             </button>
           </div>
+        </div>
+
+        <div className="pc-sfx-row" aria-label="Sound effect tests">
+          <button type="button" className="pc-btn-ghost" onClick={handleTestMissionPassedSfx}>
+            <Crown size={15} weight="duotone" />
+            <span>Test Mission Passed SFX</span>
+          </button>
+          <button type="button" className="pc-btn-ghost" onClick={handleTestRedAlertSfx}>
+            <Siren size={15} weight="duotone" />
+            <span>Test Red Alert SFX</span>
+          </button>
         </div>
 
         {audioHint && !connected && (
@@ -392,6 +722,41 @@ export function ProjectorControl({ ctx }) {
           </button>
         </div>
 
+        <div className="pc-finale-row" aria-label="Event finale mode">
+          <button
+            type="button"
+            className={`pc-tile pc-tile-finale ${missionPassed ? 'is-playing' : ''}`}
+            onClick={missionPassed ? handleClearMissionPassed : handleTriggerMissionPassed}
+          >
+            <span className="pc-tile-left">
+              <Crown size={20} weight="duotone" />
+              <span className="pc-tile-text">
+                <b>Mission Passed (Finale)</b>
+                <small>
+                  {missionPassed
+                    ? 'Active on stage — click to return to normal stage'
+                    : 'mission passed! · Respect + 99'}
+                </small>
+              </span>
+            </span>
+            {missionPassed && (
+              <span className="pc-tile-right">
+                <EqualizerBars />
+              </span>
+            )}
+          </button>
+
+          <button
+            type="button"
+            className={`pc-btn-finale-clear ${missionPassed ? 'is-active' : ''}`}
+            onClick={handleClearMissionPassed}
+            disabled={!missionPassed}
+          >
+            <ArrowCounterClockwise size={15} weight="duotone" />
+            <span>Clear / Return to Stage</span>
+          </button>
+        </div>
+
         <div className="pc-master-row">
           <button
             type="button"
@@ -419,12 +784,13 @@ export function ProjectorControl({ ctx }) {
         </div>
       </section>
 
-        <div className="pc-preview-col" aria-label="Live 16:9 stage monitor preview">
+        <div ref={previewStageRef} className="pc-preview-col" aria-label="Live 16:9 stage monitor preview">
           <Stage
             ctx={ctx}
             previewMode
             previewViewOverride={viewOverride}
             previewRedAlert={previewAlert}
+            previewMissionPassed={missionPassed}
           />
         </div>
       </div>
