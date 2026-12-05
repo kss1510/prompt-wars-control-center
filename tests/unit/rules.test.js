@@ -219,3 +219,19 @@ test('canViewRubric hides rubrics from teams until the round closes, while staff
   assert.equal(canViewRubric({ status: 'closed', closes_at: future }, false), true);
   assert.equal(canViewRubric({ status: 'upcoming', closes_at: null }, true), true);
 });
+
+test('server clock calibration corrects skewed browser clocks while ignoring minor jitter', async () => {
+  const { calibrateClock, getClockOffsetMs, resetClockOffset, serverNow } = await import('../../src/lib/clock.js');
+  resetClockOffset();
+  try {
+    // Sub-1.5s jitter is ignored cleanly.
+    calibrateClock(Date.now() + 400);
+    assert.equal(getClockOffsetMs(), 0);
+    // Larger skew (e.g. client clock 2 minutes fast) calibrates serverNow().
+    calibrateClock(Date.now() - 120_000);
+    const diff = serverNow() - Date.now();
+    assert.ok(diff <= -118_000 && diff >= -122_000, `expected ~-120s offset, got ${diff}ms`);
+  } finally {
+    resetClockOffset();
+  }
+});

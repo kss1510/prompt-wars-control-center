@@ -1,6 +1,7 @@
 import React, { useMemo, useState } from 'react';
 import { ROUNDS } from '../data';
 import { isRoundAccepting } from '../lib/rules';
+import { useSyncedNow } from '../lib/clock';
 import { Empty, Field, Modal, PageHead, fmtDate } from '../components/ui';
 import { Flag, Trash } from '@phosphor-icons/react';
 
@@ -11,7 +12,8 @@ export function MonitorPage({ ctx }) {
   const [onlyFlagged, setOnlyFlagged] = useState(false);
   const [selectedTeamId, setSelectedTeamId] = useState(null);
 
-  const openRound = useMemo(() => (d.rounds || []).find(r => isRoundAccepting(r)), [d.rounds]);
+  const now = useSyncedNow(1000);
+  const openRound = useMemo(() => (d.rounds || []).find(r => isRoundAccepting(r, now)), [d.rounds, now]);
   const flags = d.teamFlags || [];
 
   const counts = useMemo(() => {

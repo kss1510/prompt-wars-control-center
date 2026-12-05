@@ -1,18 +1,20 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { ROUNDS } from '../data';
 import { canViewRubric, eventTiming } from '../lib/rules';
+import { serverNow, useSyncedNow } from '../lib/clock';
 import { missingTeamsForRound, ROUND_4_DRAFT_KEY } from '../lib/projectorState';
 import { PageHead, RoundState, Field, fmtTime } from '../components/ui';
-import { ArrowCounterClockwise, ChatCircleDots, FloppyDisk, Laptop, Megaphone, Play, Stop } from '@phosphor-icons/react';
+import { ArrowCounterClockwise, ChatCircleDots, FloppyDisk, Laptop, Megaphone, Play, Plus, Stop } from '@phosphor-icons/react';
 
 export function RoundsPage({ctx}){
   const {d,isHost,isStaff}=ctx;
+  const now=useSyncedNow(1000);
   const live=d.rounds.length?d.rounds:ROUNDS;
   const t=eventTiming(d.settings,live);
   return <><PageHead eyebrow="Event design · Scoring" title="Rounds & scoring" desc={isStaff?'Official challenge descriptions, deliverables, AI platform rule and judge rubrics.':'Official challenge descriptions, deliverables and AI platform rule. Rubrics unlock after each round ends.'}/>
     <div className={`alert ${t.bufferMinutes<0?'error':'info'}`}><b>Event timing:</b> {live.map(r=>r.duration_minutes??r.minutes).join(' + ')} = {t.challengeMinutes} challenge minutes inside the {t.windowMinutes}-minute event window. That leaves {t.bufferMinutes} minutes for briefing, transitions, judging and the results announcement.</div>
     <div className="alert info"><b>Different AI platform every round:</b> each team declares one approved platform per round and may not reuse it in another round. The portal records the team’s declaration; it does not detect which tool was actually used.</div>
-    <div className="round-cards">{ROUNDS.map(r=>{const liveRound=ctx.roundRow(r.id);const showRubric=canViewRubric(liveRound,isStaff);return <article className="round-card" key={r.id}><div className="round-card-top"><span className="tag">Round {r.id}</span><RoundState round={liveRound}/></div><h3>{r.name}</h3><p>{r.desc}</p>
+    <div className="round-cards">{ROUNDS.map(r=>{const liveRound=ctx.roundRow(r.id);const showRubric=canViewRubric(liveRound,isStaff,now);return <article className="round-card" key={r.id}><div className="round-card-top"><span className="tag">Round {r.id}</span><RoundState round={liveRound}/></div><h3>{r.name}</h3><p>{r.desc}</p>
       {r.responsible&&<p className="hint">{r.responsible}</p>}
       {r.localDemo&&<p className="hint"><Laptop size={13} weight="duotone"/> {r.localDemo}</p>}
       {!isHost&&ctx.briefFor(r.id)?.brief&&<div className="task-box"><div className="rubric-label">Your task</div><p>{ctx.briefFor(r.id).brief}</p>{r.id===4&&ctx.briefFor(r.id).update_text&&<div className="update-box"><b>Surprise update:</b> {ctx.briefFor(r.id).update_text}</div>}</div>}
@@ -26,16 +28,26 @@ export function RoundsPage({ctx}){
 
 function RoundControls({ctx,round}){
   const {d,api,act,saving}=ctx;
+  const now=useSyncedNow(1000);
   const [minutes,setMinutes]=useState(round?.duration_minutes||15);
+  useEffect(()=>{if(round?.duration_minutes) setMinutes(round.duration_minutes);},[round?.id,round?.duration_minutes]);
   if(!round) return null;
-  const open=round.status==='open'&&(!round.closes_at||new Date(round.closes_at)>new Date());
-  const missing=open?missingTeamsForRound(d.teams,d.submissions,round.id):[];
+  const open=round.status==='open'&&(!round.closes_at||new Date(round.closes_at).getTime()>now);
+  const parsedMinutes=Math.max(1,Math.min(120,Math.round(Number(minutes)||round?.duration_minutes||15)));
+  const extendBy=delta=>{
+    const remMs=open&&round.closes_at?Math.max(0,new Date(round.closes_at).getTime()-serverNow()):0;
+    const nextMins=Math.max(1,Math.min(120,Math.ceil(remMs/60000)+delta));
+    return act(()=>api.updateRound(round.id,'open',nextMins),`Round ${round.id} extended to ${nextMins} minutes.`);
+  };
+  const missing=round.status==='open'?missingTeamsForRound(d.teams,d.submissions,round.id):[];
   return <div className="round-controls"><div className="rubric-label">Host controls</div>
     <div className="inline-form"><label className="field compact"><span>Minutes</span><input type="number" min="1" max="120" value={minutes} onChange={e=>setMinutes(e.target.value)} aria-label={`Round ${round.id} minutes`}/></label>
-      <button className="button small primary" disabled={saving} onClick={()=>window.confirm(open?`Are you sure you want to set a new deadline for Round ${round.id}?`:`Are you sure you want to open Round ${round.id}?`)&&act(()=>api.updateRound(round.id,'open',Number(minutes)),open?`Round ${round.id} deadline set to ${minutes} minutes from now.`:`Round ${round.id} is open.`)}><Play size={14} weight="duotone"/> {open?'Set new deadline':'Open round'}</button>
-      {open&&<button className="button small" disabled={saving} onClick={()=>window.confirm(`Are you sure you want to close Round ${round.id}? Teams will no longer be able to submit or change platforms.`)&&act(()=>api.updateRound(round.id,'closed'),`Round ${round.id} closed.`)}><Stop size={14} weight="duotone"/> Close now</button>}
-      {round.status!=='upcoming'&&<button className="button small" disabled={saving} onClick={()=>window.confirm(`Are you sure you want to reset Round ${round.id}? Existing submissions are kept.`)&&act(()=>api.updateRound(round.id,'upcoming',Number(minutes)),`Round ${round.id} reset.`)}><ArrowCounterClockwise size={14} weight="duotone"/> Reset</button>}</div>
-    {open&&d.teams.length>0&&<div className="missing-teams" aria-label={`Missing teams for Round ${round.id}`}>{missing.length===0
+      <button className="button small primary" disabled={saving} onClick={()=>window.confirm(open?`Are you sure you want to set a new deadline for Round ${round.id} (${parsedMinutes} min from now)?`:`Are you sure you want to open Round ${round.id} for ${parsedMinutes} minutes?`)&&act(()=>api.updateRound(round.id,'open',parsedMinutes),open?`Round ${round.id} deadline set to ${parsedMinutes} minutes from now.`:`Round ${round.id} is open.`)}><Play size={14} weight="duotone"/> {open?'Set new deadline':'Open round'}</button>
+      {round.status==='open'&&<><button type="button" className="button small" disabled={saving} onClick={()=>extendBy(2)}><Plus size={14} weight="duotone"/> 2m</button>
+        <button type="button" className="button small" disabled={saving} onClick={()=>extendBy(5)}><Plus size={14} weight="duotone"/> 5m</button>
+        <button className="button small" disabled={saving} onClick={()=>window.confirm(`Are you sure you want to close Round ${round.id}? Teams will no longer be able to submit or change platforms.`)&&act(()=>api.updateRound(round.id,'closed'),`Round ${round.id} closed.`)}><Stop size={14} weight="duotone"/> Close now</button></>}
+      {round.status!=='upcoming'&&<button className="button small" disabled={saving} onClick={()=>window.confirm(`Are you sure you want to reset Round ${round.id}? Existing submissions are kept.`)&&act(()=>api.updateRound(round.id,'upcoming',parsedMinutes),`Round ${round.id} reset.`)}><ArrowCounterClockwise size={14} weight="duotone"/> Reset</button>}</div>
+    {round.status==='open'&&d.teams.length>0&&<div className="missing-teams" aria-label={`Missing teams for Round ${round.id}`}>{missing.length===0
       ?<span className="tag round-open">All {d.teams.length} teams submitted</span>
       :<><span className="missing-teams-label">Missing ({missing.length}/{d.teams.length}):</span>{missing.map(t=><span key={t.id} className="tag warn">{t.name}</span>)}</>}</div>}
     {round.opens_at&&<small className="hint">Opened {fmtTime(round.opens_at)} · deadline {fmtTime(round.closes_at)} (database clock)</small>}

@@ -312,6 +312,10 @@ export function createProjectorAudio() {
     playSiren() {
       playPaAlertSequence();
     },
+    stopSiren() {
+      stopPaSpeech();
+      pauseKey('siren', { reset: true });
+    },
     playFanfare() {
       this.pauseBgm();
       safePlay('fanfare', { restart: true });

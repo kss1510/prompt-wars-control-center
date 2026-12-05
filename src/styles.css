@@ -3513,6 +3513,10 @@ td small {
   position: absolute;
   inset: 0;
   z-index: 0;
+  background:
+    radial-gradient(ellipse 80% 60% at 22% 18%, rgba(16, 185, 129, 0.22), transparent 62%),
+    radial-gradient(ellipse 70% 55% at 82% 84%, rgba(5, 150, 105, 0.18), transparent 60%),
+    linear-gradient(155deg, #0b1410 0%, #070b09 55%, #0d1914 100%);
 }
 
 .stage-scrim {
@@ -4161,4 +4165,85 @@ td small {
 @keyframes projectorPulse {
   0%, 100% { transform: scale(1); }
   50% { transform: scale(1.025); }
+}
+
+.pc-round-sync {
+  padding: 20px 24px;
+  display: grid;
+  gap: 16px;
+}
+
+.pc-round-sync-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 20px;
+  flex-wrap: wrap;
+}
+
+.pc-round-sync-info {
+  display: grid;
+  gap: 4px;
+}
+
+.pc-round-sync-title {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.pc-round-sync-title b {
+  font-size: var(--type-section-size);
+  line-height: var(--type-section-line);
+  color: #141416;
+}
+
+.pc-sync-clock {
+  font-family: var(--font-mono);
+  font-size: 32px;
+  line-height: 1;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  padding: 10px 18px;
+  border-radius: 12px;
+  background: rgba(255, 255, 255, 0.78);
+  border: 1px solid rgba(28, 25, 23, 0.14);
+  color: #141416;
+}
+
+.pc-round-sync-controls {
+  display: flex;
+  align-items: flex-end;
+  gap: 10px;
+  flex-wrap: wrap;
+  padding-top: 12px;
+  border-top: 1px solid rgba(28, 25, 23, 0.08);
+}
+
+.pc-round-sync-controls select {
+  min-width: 190px;
+  padding: 8px 12px;
+  border-radius: 10px;
+  border: 1px solid rgba(28, 25, 23, 0.16);
+  background: rgba(255, 255, 255, 0.85);
+  color: #141416;
+}
+
+.pc-alert-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.pc-alert-row input {
+  flex: 1;
+  min-width: 200px;
+  padding: 9px 12px;
+  border-radius: 10px;
+  border: 1px solid rgba(28, 25, 23, 0.14);
+  background: rgba(255, 255, 255, 0.8);
+  color: #141416;
+  font-size: var(--type-body-size);
 }

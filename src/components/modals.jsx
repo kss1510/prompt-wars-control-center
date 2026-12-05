@@ -2,6 +2,7 @@ import React, { useMemo, useState } from 'react';
 import { RosterEditor, rosterRows, rosterArrays } from './roster.jsx';
 import { ROUNDS } from '../data';
 import { canViewRubric, missingDeliverables, platformOptions, scoreError, isRoundAccepting, isRoundClosed, roundFor, parseRosterCsv, memberNamesError, teamRolesError, teamSizeLabel } from '../lib/rules';
+import { useSyncedNow } from '../lib/clock';
 import { autoChecks } from '../lib/autoChecks';
 import { Field, Modal, RoundState, StatusBadge, fmtDate } from './ui';
 import { ArtifactWorkbench } from './ArtifactWorkbench';
@@ -11,10 +12,11 @@ import { ArrowsClockwise, ChatCircleDots, CheckCircle, Info, Laptop, Robot, Warn
 /** Platform picker for one team-round. Shows used platforms disabled with the round they were used in. */
 export function PlatformPicker({ctx,teamId,roundId,compact}){
   const {d,api,act,saving,isHost}=ctx;
+  const now=useSyncedNow(1000);
   const round=ctx.roundRow(roundId);
   const {options,current,message}=platformOptions(d.platforms,d.selections,teamId,roundId);
   const active=d.submissions.some(s=>s.team_id===teamId&&s.round_id===roundId&&s.status!=='Rejected');
-  const locked=isRoundClosed(round)||active;
+  const locked=isRoundClosed(round, now)||active;
   if(isHost&&teamId!==ctx.myTeamId) return <label className="field"><span>AI platform for Round {roundId} (host)</span>
     <select aria-label={`AI platform for Round ${roundId}`} value={current??''} disabled={saving} onChange={e=>{
       const reason=e.target.value&&window.prompt('Reason for setting this team’s AI platform (recorded in the audit log):','Declared by the team to the host');
@@ -39,11 +41,12 @@ export function SubmissionModal({ctx,roundId:initialRound,teamId:initialTeam,sub
   const [teamId,setTeamId]=useState(existing?.team_id??initialTeam??ctx.myTeamId??d.teams[0]?.id);
   const [form,setForm]=useState(()=>existing?{...existing}:{title:''});
   const [problems,setProblems]=useState([]);
+  const now=useSyncedNow(1000);
   const round=roundFor(roundId);
   const live=ctx.roundRow(roundId);
-  const showRubric=canViewRubric(live,isStaff);
+  const showRubric=canViewRubric(live,isStaff,now);
   const declared=d.selections.find(s=>s.team_id===teamId&&s.round_id===roundId);
-  const accepting=isHost||isRoundAccepting(live);
+  const accepting=isHost||isRoundAccepting(live,now);
   const set=(k,v)=>setForm(f=>({...f,[k]:v}));
   async function save(e){
     e.preventDefault();
@@ -75,7 +78,7 @@ export function SubmissionModal({ctx,roundId:initialRound,teamId:initialTeam,sub
     </div>
     {task?.brief&&<div className="task-box"><div className="rubric-label">Your task</div><p>{task.brief}</p>{roundId===4&&task.update_text&&<div className="update-box"><b>Surprise update:</b> {task.update_text}</div>}</div>}
     {d.settings.ai_judging&&<p className="hint"><Robot size={13} weight="duotone"/> The AI judge scores every team together when the round closes. You can edit your submission until then.</p>}
-    {roundId===2&&!existing&&chat.length>0&&<button type="button" className="button small" onClick={useChat}><ChatCircleDots size={14} weight="duotone"/> Use our chatbot conversation ({chat.filter(m=>m.role==='user').length} test{chat.filter(m=>m.role==='user').length===1?'':'s'})</button>}
+    {roundId===2&&chat.length>0&&<button type="button" className="button small" onClick={useChat}><ChatCircleDots size={14} weight="duotone"/> Use our chatbot conversation ({chat.filter(m=>m.role==='user').length} test{chat.filter(m=>m.role==='user').length===1?'':'s'})</button>}
     {!accepting&&<div className="alert error">This round is not open for submissions{live?.status==='upcoming'?' yet':''}.</div>}
     {teamId&&(existing?<p className="muted">AI platform: <b>{ctx.platformName(existing.platform_id)}</b> (declared by your team; recorded with this submission)</p>:<PlatformPicker ctx={ctx} teamId={teamId} roundId={roundId}/>)}
     <p className="hint">The platform is what your team declares it used. The portal records and enforces the declaration; it cannot detect which AI tool was actually used.</p>

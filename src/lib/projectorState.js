@@ -1,6 +1,40 @@
 import { isRoundAccepting, isRoundClosed } from './rules.js';
 
 export const ROUND_4_DRAFT_KEY = 'pw-round4-twist-draft';
+export const PROJECTOR_VIEW_KEY = 'pw-projector-view';
+export const PROJECTOR_VOL_KEY = 'pw-projector-vol';
+export const VALID_VIEWS = ['auto', 'timer', 'leaderboard', 'suspense'];
+
+export function readProjectorView(fallback = 'auto') {
+  try {
+    const v = globalThis.localStorage?.getItem(PROJECTOR_VIEW_KEY);
+    return VALID_VIEWS.includes(v) ? v : fallback;
+  } catch {
+    return fallback;
+  }
+}
+
+export function writeProjectorView(view) {
+  if (!VALID_VIEWS.includes(view)) return;
+  try { globalThis.localStorage?.setItem(PROJECTOR_VIEW_KEY, view); } catch { /* ignore */ }
+}
+
+export function readProjectorVolume(fallback = 0.8) {
+  try {
+    const raw = globalThis.localStorage?.getItem(PROJECTOR_VOL_KEY);
+    if (raw === null || raw === undefined || raw === '') return fallback;
+    const n = Number(raw);
+    return Number.isFinite(n) ? Math.max(0, Math.min(1, n)) : fallback;
+  } catch {
+    return fallback;
+  }
+}
+
+export function writeProjectorVolume(vol) {
+  const n = Math.max(0, Math.min(1, Number(vol)));
+  if (!Number.isFinite(n)) return;
+  try { globalThis.localStorage?.setItem(PROJECTOR_VOL_KEY, String(n)); } catch { /* ignore */ }
+}
 
 /**
  * Teams that have not yet submitted an active (non-Rejected) entry for a round.
@@ -26,6 +60,7 @@ export function resolveProjectorState({ rounds = [], submissions = [], settings 
 
   const startedRounds = rounds.filter(r => r.status !== 'upcoming');
   const latestStarted = startedRounds[startedRounds.length - 1] || null;
+  const nextUpcomingRound = rounds.find(r => r.status === 'upcoming') || null;
 
   let closedRound = null;
   let closedRoundSubs = [];
@@ -52,11 +87,24 @@ export function resolveProjectorState({ rounds = [], submissions = [], settings 
     ? submissions.filter(s => s.round_id === timerRound.id && s.status !== 'Rejected')
     : [];
 
+  let timerStatus = 'upcoming';
+  let timerMsRemaining = (timerRound?.duration_minutes || 0) * 60000;
+  if (isRoundAccepting(timerRound, now)) {
+    timerStatus = 'open';
+    timerMsRemaining = timerRound?.closes_at ? Math.max(0, new Date(timerRound.closes_at).getTime() - now) : 0;
+  } else if (isRoundClosed(timerRound, now)) {
+    timerStatus = 'closed';
+    timerMsRemaining = 0;
+  }
+
   return {
     autoView,
     activeView,
     openRound,
+    nextUpcomingRound,
     timerRound,
+    timerStatus,
+    timerMsRemaining,
     timerSubmittedCount: new Set(timerSubs.map(s => s.team_id)).size,
     closedRound,
     closedSubsTotal: closedRoundSubs.length,
@@ -65,4 +113,3 @@ export function resolveProjectorState({ rounds = [], submissions = [], settings 
     hideStandings
   };
 }
-

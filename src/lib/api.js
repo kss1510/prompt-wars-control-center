@@ -1,6 +1,7 @@
 // Supabase implementation of the app's data API. Every write goes to the database, where
 // RLS, triggers and RPCs are the security boundary. Demo mode (demoApi.js) has the same shape.
 import { SUBMISSION_FIELDS } from '../data.js';
+import { calibrateClock } from './clock.js';
 
 const pick = (obj, keys) => Object.fromEntries(keys.filter(k => k in obj).map(k => [k, obj[k]]));
 const clean = fields => Object.fromEntries(Object.entries(fields).map(([k, v]) => [k, typeof v === 'string' ? (v.trim() || null) : v]));
@@ -31,6 +32,8 @@ async function callServer(supabase, path, body) {
       headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${data?.session?.access_token || ''}` },
       body: JSON.stringify(body)
     });
+    const dateHdr = res.headers?.get?.('date');
+    if (dateHdr) calibrateClock(dateHdr);
   } catch { throw new Error('Network problem — check the Wi-Fi connection and try again.'); }
   const json = await res.json().catch(() => ({}));
   if (!res.ok) throw Object.assign(new Error(json.error || `The server could not complete this (${res.status}).`), { status: res.status });
@@ -87,9 +90,13 @@ export function createSupabaseApi(supabase) {
 
     subscribe(onChange) {
       const channel = supabase.channel('prompt-wars-live');
+      const handleEvent = payload => {
+        if (payload?.commit_timestamp) calibrateClock(payload.commit_timestamp);
+        onChange(payload);
+      };
       for (const table of ['submissions', 'scores', 'teams', 'team_members', 'team_round_platforms', 'rounds', 'ai_platforms', 'event_settings',
         'round_briefs', 'guardrail_messages', 'guardrail_config', 'team_flags']) {
-        channel.on('postgres_changes', { event: '*', schema: 'public', table }, onChange);
+        channel.on('postgres_changes', { event: '*', schema: 'public', table }, handleEvent);
       }
       channel.subscribe();
       return () => supabase.removeChannel(channel);
@@ -125,7 +132,11 @@ export function createSupabaseApi(supabase) {
     setTeamsLocked: locked => run(supabase.rpc('host_set_teams_locked', { p_locked: locked })),
     importRoster: (rows, apply) => run(supabase.rpc('host_import_roster', { p_rows: rows, p_apply: apply })),
 
-    updateRound: (id, status, minutes = null) => run(supabase.rpc('host_update_round', { p_round: id, p_status: status, p_minutes: minutes })),
+    updateRound: async (id, status, minutes = null) => {
+      const row = await run(supabase.rpc('host_update_round', { p_round: id, p_status: status, p_minutes: minutes }));
+      if (row?.updated_at) calibrateClock(row.updated_at);
+      return row;
+    },
     addPlatform: name => run(supabase.from('ai_platforms').insert({ name: name.trim() })),
     updatePlatform: (id, fields) => run(supabase.from('ai_platforms').update(pick(fields, ['name', 'is_active'])).eq('id', id)),
     updateSettings: fields => run(supabase.from('event_settings').update(

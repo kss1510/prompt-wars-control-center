@@ -1,5 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { isRoundAccepting } from '../lib/rules';
+import { useSyncedNow } from '../lib/clock';
 import { PageHead, Empty, Field } from '../components/ui';
 import { PaperPlaneTilt, Robot, ShieldCheck } from '@phosphor-icons/react';
 
@@ -12,7 +13,8 @@ export function ChatbotPage({ctx}){
   const {d,api,isStaff,myTeamId}=ctx;
   const cfg=d.chatConfig;
   const live=ctx.roundRow(2);
-  const open=isRoundAccepting(live);
+  const now=useSyncedNow(1000);
+  const open=isRoundAccepting(live, now);
   const [text,setText]=useState('');
   const [busy,setBusy]=useState(false);
   const [error,setError]=useState('');

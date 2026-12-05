@@ -87,7 +87,41 @@ test('createProjectorAudio handles missing Audio / AudioContext gracefully in he
   audio.playFanfare();
   audio.playWarningChime();
   audio.playTestBeep();
+  audio.stopSiren();
   audio.muteAll();
   audio.dispose();
+});
+
+test('resolveProjectorState computes accurate timerStatus and timerMsRemaining for upcoming, open, and expired rounds', () => {
+  const now = Date.UTC(2026, 10, 1, 10, 0, 0);
+  const upcoming = resolveProjectorState({
+    rounds: baseRounds({ 1: { duration_minutes: 12 } }),
+    submissions: [],
+    settings: { leaderboard_visible: true },
+    now
+  });
+  assert.equal(upcoming.timerStatus, 'upcoming');
+  assert.equal(upcoming.timerMsRemaining, 12 * 60000);
+  assert.equal(upcoming.nextUpcomingRound?.id, 1);
+
+  const open = resolveProjectorState({
+    rounds: baseRounds({ 1: { status: 'open', duration_minutes: 12, closes_at: new Date(now + 185000).toISOString() } }),
+    submissions: [],
+    settings: { leaderboard_visible: true },
+    now
+  });
+  assert.equal(open.timerStatus, 'open');
+  assert.equal(open.timerMsRemaining, 185000);
+  assert.equal(open.nextUpcomingRound?.id, 2);
+
+  // If closes_at already passed while status is still 'open', timerStatus must flip to 'closed'.
+  const expired = resolveProjectorState({
+    rounds: baseRounds({ 1: { status: 'open', duration_minutes: 12, closes_at: new Date(now - 2000).toISOString() } }),
+    submissions: [],
+    settings: { leaderboard_visible: true },
+    now
+  });
+  assert.equal(expired.timerStatus, 'closed');
+  assert.equal(expired.timerMsRemaining, 0);
 });
 

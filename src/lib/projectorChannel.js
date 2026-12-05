@@ -13,3 +13,10 @@ export function openProjectorChannel() {
   }
 }
 
+/** Notify any open /projector window to reload shared state immediately after a portal write. */
+export function notifyProjectorReload() {
+  const ch = openProjectorChannel();
+  if (!ch) return;
+  try { ch.postMessage({ type: 'RELOAD_DATA' }); } catch { /* ignore */ }
+  try { ch.close(); } catch { /* ignore */ }
+}

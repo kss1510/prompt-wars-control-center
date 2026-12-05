@@ -2,6 +2,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import { MemberChips, RosterEditor, rosterRows, rosterArrays } from '../components/roster.jsx';
 import { ROUNDS, MAX_TOTAL } from '../data';
 import { readinessChecks, isRoundAccepting, roundFor, normalizeNames, teamRegistrationError, formatTeamSize } from '../lib/rules';
+import { useSyncedNow } from '../lib/clock';
 import { PageHead, Stat, Empty, StatusBadge, RoundState, Field } from '../components/ui';
 import { PlatformPicker } from '../components/modals';
 import { ArrowUpRight, CaretDown, CheckCircle, ClipboardText, FilePlus, Pulse, Trophy, UserCheck, Users, WarningCircle } from '@phosphor-icons/react';
@@ -99,6 +100,7 @@ function StaffSummary({ctx}){
 
 function MyTeam({ctx}){
   const {d,myTeam,myTeamId}=ctx;
+  const now=useSyncedNow(1000);
   if(!myTeam) return <RegisterTeam ctx={ctx}/>;
   const names=myTeam.member_names||[];
   return <>
@@ -108,7 +110,7 @@ function MyTeam({ctx}){
       const live=ctx.roundRow(r.id);
       const sub=d.submissions.find(s=>s.team_id===myTeamId&&s.round_id===r.id&&s.status!=='Rejected');
       const rejected=d.submissions.find(s=>s.team_id===myTeamId&&s.round_id===r.id&&s.status==='Rejected');
-      const accepting=isRoundAccepting(live);
+      const accepting=isRoundAccepting(live, now);
       return <article className="round-card" key={r.id} data-testid={`round-card-${r.id}`}>
         <div className="round-card-top"><span className="tag">Round {r.id} · {r.max} pts</span><RoundState round={live}/></div>
         <h3>{r.name}</h3><p>{r.desc}</p>

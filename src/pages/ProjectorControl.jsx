@@ -1,23 +1,38 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { ROUNDS } from '../data';
 import { LimelightNav } from '../components/ui/LimelightNav';
 import { Stage } from '../components/Stage';
 import { createProjectorAudio } from '../lib/projectorAudio';
 import { openProjectorChannel } from '../lib/projectorChannel';
-import { resolveProjectorState } from '../lib/projectorState';
+import {
+  readProjectorView,
+  readProjectorVolume,
+  resolveProjectorState,
+  ROUND_4_DRAFT_KEY,
+  writeProjectorView,
+  writeProjectorVolume
+} from '../lib/projectorState';
+import { isRoundAccepting, isRoundClosed } from '../lib/rules';
+import { serverNow } from '../lib/clock';
 import {
   ClockCountdown,
+  Eye,
   EyeSlash,
   Heartbeat,
   MusicNotes,
   PauseCircle,
+  Play,
+  Plus,
   ProjectorScreenChart,
   Ranking,
   Siren,
   Sparkle,
   SpeakerHigh,
   SpeakerSlash,
+  Stop,
   Trophy,
-  Waveform
+  Waveform,
+  X
 } from '@phosphor-icons/react';
 
 const VIEW_MODES = [
@@ -37,24 +52,64 @@ function EqualizerBars() {
   );
 }
 
+function formatTimer(ms) {
+  const safe = Math.max(0, Number(ms) || 0);
+  const mins = Math.floor(safe / 60000);
+  const secs = Math.floor((safe % 60000) / 1000);
+  return `${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}`;
+}
+
+function computeRemainingMs(round, at) {
+  if (!round) return 0;
+  if (isRoundAccepting(round, at) && round.closes_at) {
+    return Math.max(0, new Date(round.closes_at).getTime() - at);
+  }
+  if (isRoundClosed(round, at)) return 0;
+  return (round.duration_minutes || 0) * 60000;
+}
+
+/** Isolated 250ms countdown clock so ticking does not re-render inputs in ProjectorControl. */
+function SyncedClock({ round }) {
+  const [now, setNow] = useState(() => serverNow());
+  useEffect(() => {
+    const id = window.setInterval(() => setNow(serverNow()), 250);
+    return () => window.clearInterval(id);
+  }, []);
+  return (
+    <div className="pc-sync-clock" aria-label="Synced round countdown">
+      {formatTimer(computeRemainingMs(round, now))}
+    </div>
+  );
+}
+
 export function ProjectorControl({ ctx }) {
-  const { d } = ctx;
+  const { d, api, act, saving, isHost } = ctx;
   const channelRef = useRef(null);
   const localAudioRef = useRef(null);
   const cueTimerRef = useRef(null);
   const alertPreviewTimerRef = useRef(null);
-  const prevVolumeRef = useRef(80);
+  const prevVolumeRef = useRef(Math.round(readProjectorVolume(0.8) * 100) || 80);
 
-  const [volume, setVolume] = useState(80);
-  const [viewOverride, setViewOverride] = useState('auto');
+  const [volume, setVolume] = useState(() => Math.round(readProjectorVolume(0.8) * 100));
+  const [viewOverride, setViewOverride] = useState(() => readProjectorView('auto'));
   const [projectorState, setProjectorState] = useState(null);
   const [localBgm, setLocalBgm] = useState(false);
   const [activeCue, setActiveCue] = useState(null);
   const [previewAlert, setPreviewAlert] = useState(null);
+  const [customAlertText, setCustomAlertText] = useState('');
   const [audioHint, setAudioHint] = useState('');
+  const [selectedRoundId, setSelectedRoundId] = useState(null);
+  const [minutesInput, setMinutesInput] = useState('');
+  const [deadlineEpoch, setDeadlineEpoch] = useState(0);
+
+  const viewRef = useRef(viewOverride);
+  const volumeRef = useRef(volume);
+  viewRef.current = viewOverride;
+  volumeRef.current = volume;
 
   if (!localAudioRef.current) {
     localAudioRef.current = createProjectorAudio();
+    localAudioRef.current.setVolume(volume / 100);
   }
 
   useEffect(() => {
@@ -62,6 +117,7 @@ export function ProjectorControl({ ctx }) {
     channelRef.current = channel;
     if (!channel) return;
 
+    let pushedInitial = false;
     const onMessage = (event) => {
       const msg = event?.data;
       if (!msg || typeof msg !== 'object') return;
@@ -71,16 +127,19 @@ export function ProjectorControl({ ctx }) {
           setAudioHint('');
           setLocalBgm(false);
           localAudioRef.current?.pauseBgm();
-        }
-        if (typeof msg.state?.volume === 'number') {
-          const pct = Math.round(msg.state.volume * 100);
-          setVolume(pct);
-          if (pct > 0) prevVolumeRef.current = pct;
-        }
-        if (msg.state?.viewOverride) {
-          setViewOverride(msg.state.viewOverride);
+          if (!pushedInitial) {
+            pushedInitial = true;
+            if (msg.state.viewOverride !== viewRef.current) {
+              channel.postMessage({ type: 'SET_VIEW', view: viewRef.current });
+            }
+            const targetVol = volumeRef.current / 100;
+            if (typeof msg.state.volume !== 'number' || Math.abs(msg.state.volume - targetVol) > 0.01) {
+              channel.postMessage({ type: 'SET_VOLUME', volume: targetVol });
+            }
+          }
         }
       } else if (msg.type === 'PROJECTOR_CLOSED') {
+        pushedInitial = false;
         setProjectorState(null);
       }
     };
@@ -120,6 +179,7 @@ export function ProjectorControl({ ctx }) {
     const clamped = Math.max(0, Math.min(100, Number(nextPct)));
     if (clamped > 0) prevVolumeRef.current = clamped;
     setVolume(clamped);
+    writeProjectorVolume(clamped / 100);
     localAudioRef.current?.setVolume(clamped / 100);
     send({ type: 'SET_VOLUME', volume: clamped / 100 });
   };
@@ -135,16 +195,51 @@ export function ProjectorControl({ ctx }) {
 
   const handleViewOverride = (nextView) => {
     setViewOverride(nextView);
+    writeProjectorView(nextView);
     send({ type: 'SET_VIEW', view: nextView });
   };
 
+  const nowSnapshot = serverNow();
   const previewState = useMemo(
-    () => resolveProjectorState({ rounds: d.rounds, submissions: d.submissions, settings: d.settings, viewOverride }),
-    [d.rounds, d.submissions, d.settings, viewOverride]
+    () => resolveProjectorState({ rounds: d.rounds, submissions: d.submissions, settings: d.settings, viewOverride, now: nowSnapshot }),
+    [d.rounds, d.submissions, d.settings, viewOverride, deadlineEpoch, nowSnapshot]
   );
+
+  // Re-render once right after any open round's deadline expires so controls flip cleanly without 4Hz polling.
+  useEffect(() => {
+    const openCloses = (d.rounds || [])
+      .filter(r => r.status === 'open' && r.closes_at)
+      .map(r => new Date(r.closes_at).getTime())
+      .filter(t => t > serverNow());
+    if (!openCloses.length) return;
+    const waitMs = Math.min(...openCloses) - serverNow() + 200;
+    const id = window.setTimeout(() => setDeadlineEpoch(v => v + 1), Math.max(100, Math.min(waitMs, 2147483647)));
+    return () => window.clearTimeout(id);
+  }, [d.rounds, deadlineEpoch]);
+
+  // Choose which round the Round & Timer Sync controls operate on.
+  // Keep focus on a still-'open' round whose clock just expired until the host extends or closes it.
+  const controlRound = useMemo(() => {
+    if (selectedRoundId) {
+      const found = d.rounds.find(r => r.id === Number(selectedRoundId));
+      if (found) return found;
+    }
+    const stillMarkedOpen = d.rounds.find(r => r.status === 'open');
+    return previewState.openRound || stillMarkedOpen || previewState.nextUpcomingRound || previewState.timerRound || d.rounds[0] || null;
+  }, [d.rounds, selectedRoundId, previewState.openRound, previewState.nextUpcomingRound, previewState.timerRound]);
+
+  const controlRoundOpen = isRoundAccepting(controlRound, nowSnapshot);
+  const controlRoundClosed = isRoundClosed(controlRound, nowSnapshot);
+
+  useEffect(() => {
+    if (controlRound?.duration_minutes) {
+      setMinutesInput(String(controlRound.duration_minutes));
+    }
+  }, [controlRound?.id, controlRound?.duration_minutes]);
 
   const connected = Boolean(projectorState?.connected);
   const bgmPlaying = connected ? Boolean(projectorState?.bgmPlaying) : localBgm;
+  const redAlertActive = connected ? Boolean(projectorState?.redAlert) : Boolean(previewAlert);
 
   const STAGE_AUDIO_HINT = 'Open Launch Projector & click Enable Audio on the projector tab to hear stage audio';
 
@@ -157,6 +252,13 @@ export function ProjectorControl({ ctx }) {
     setAudioHint('');
     localAudioRef.current?.muteAll();
     send({ type: 'MUTE_ALL' });
+  }, [send]);
+
+  const handleClearRedAlert = useCallback(() => {
+    window.clearTimeout(alertPreviewTimerRef.current);
+    setPreviewAlert(null);
+    localAudioRef.current?.stopSiren?.();
+    send({ type: 'CLEAR_RED_ALERT' });
   }, [send]);
 
   const handleToggleBgm = useCallback(() => {
@@ -184,7 +286,7 @@ export function ProjectorControl({ ctx }) {
   }, [connected, flashCue, send, volume]);
 
   const handleFanfare = useCallback(() => {
-    flashCue('fanfare', 6000);
+    flashCue('fanfare', 12000);
     send({ type: 'PLAY_FANFARE' });
     if (!connected) {
       setAudioHint(STAGE_AUDIO_HINT);
@@ -194,11 +296,22 @@ export function ProjectorControl({ ctx }) {
     }
   }, [connected, flashCue, send, volume]);
 
+  const resolveAlertText = useCallback(() => {
+    if (customAlertText.trim()) return customAlertText.trim();
+    const liveTwist = ctx.briefFor(4)?.update_text;
+    if (liveTwist && liveTwist.trim()) return liveTwist.trim();
+    try {
+      const draft = globalThis.localStorage?.getItem(ROUND_4_DRAFT_KEY);
+      if (draft && draft.trim()) return draft.trim();
+    } catch { /* ignore */ }
+    return '';
+  }, [ctx, customAlertText]);
+
   const handleRedAlert = useCallback(() => {
-    const twist = ctx.briefFor(4)?.update_text || '';
+    const twist = resolveAlertText();
     window.clearTimeout(alertPreviewTimerRef.current);
     setPreviewAlert(twist || 'Check your team portal immediately — a new constraint has been released for Round 4!');
-    alertPreviewTimerRef.current = window.setTimeout(() => setPreviewAlert(null), 8000);
+    alertPreviewTimerRef.current = window.setTimeout(() => setPreviewAlert(null), 20000);
     send({ type: 'TRIGGER_RED_ALERT', text: twist });
     if (!connected) {
       setAudioHint(STAGE_AUDIO_HINT);
@@ -206,7 +319,7 @@ export function ProjectorControl({ ctx }) {
       localAudioRef.current?.setVolume(volume / 100);
       localAudioRef.current?.playSiren();
     }
-  }, [connected, ctx, send, volume]);
+  }, [connected, resolveAlertText, send, volume]);
 
   const handleTestAudio = useCallback(() => {
     localAudioRef.current?.unlock();
@@ -247,6 +360,18 @@ export function ProjectorControl({ ctx }) {
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [handleFanfare, handleMuteAll, handleRedAlert, handleTension, handleToggleBgm]);
 
+  const roundChoices = d.rounds.length ? d.rounds : ROUNDS;
+  const parsedMinutes = Math.max(1, Math.min(120, Math.round(Number(minutesInput) || controlRound?.duration_minutes || 15)));
+  const extendBy = async (deltaMins) => {
+    if (!controlRound) return;
+    const currentRemainingMins = Math.ceil(computeRemainingMs(controlRound, serverNow()) / 60000);
+    const nextMins = Math.max(1, Math.min(120, currentRemainingMins + deltaMins));
+    await act(
+      () => api.updateRound(controlRound.id, 'open', nextMins),
+      `Round ${controlRound.id} extended to ${nextMins} minutes.`
+    );
+  };
+
   return (
     <div className="pc-page">
       <header className="pc-header">
@@ -276,10 +401,26 @@ export function ProjectorControl({ ctx }) {
             <span className="pc-status-strip">
               <span className={`pc-dot ${connected ? 'is-live' : ''}`} aria-hidden="true" />
               <span>
-                On air · {viewOverride === 'auto' ? 'Auto' : 'Pinned'}
+                On air · {viewOverride === 'auto' ? `Auto (${previewState.activeView})` : `Pinned (${previewState.activeView})`}
                 {previewState.hideStandings ? ' · Standings hidden' : ''}
               </span>
             </span>
+            {isHost && (
+              <button
+                type="button"
+                className="pc-btn-ghost"
+                disabled={saving}
+                onClick={() =>
+                  act(
+                    () => api.updateSettings({ leaderboard_visible: !d.settings.leaderboard_visible }),
+                    d.settings.leaderboard_visible ? 'Leaderboard hidden from stage and students.' : 'Leaderboard is now visible.'
+                  )
+                }
+              >
+                {d.settings.leaderboard_visible ? <EyeSlash size={15} weight="duotone" /> : <Eye size={15} weight="duotone" />}
+                <span>{d.settings.leaderboard_visible ? 'Hide standings' : 'Show standings'}</span>
+              </button>
+            )}
           </div>
 
           <LimelightNav
@@ -289,135 +430,254 @@ export function ProjectorControl({ ctx }) {
             ariaLabel="Projector view override"
           />
         </div>
+        {viewOverride === 'leaderboard' && previewState.hideStandings && (
+          <p className="hint" style={{ marginTop: 10 }}>
+            {previewState.round4Active
+              ? 'Round 4 is active — standings stay locked on stage until Round 4 closes.'
+              : 'Standings are currently hidden — stage shows Suspense until you click Show standings.'}
+          </p>
+        )}
+      </section>
+
+      <section className="pc-card pc-round-sync" aria-label="Round and timer sync">
+        <div className="pc-round-sync-head">
+          <div className="pc-round-sync-info">
+            <span className="rubric-label">Round &amp; stage timer sync</span>
+            <div className="pc-round-sync-title">
+              <b>{controlRound ? `Round ${controlRound.id} · ${controlRound.name}` : 'No round selected'}</b>
+              <span className={`tag ${controlRoundOpen ? 'round-open' : controlRoundClosed ? 'round-closed' : ''}`}>
+                {controlRoundOpen ? 'Open' : controlRoundClosed ? 'Closed' : 'Upcoming'}
+              </span>
+            </div>
+            <small className="muted">
+              {previewState.timerRound
+                ? `Stage timer (${previewState.timerRound.name}): ${previewState.timerSubmittedCount} / ${d.teams.length} teams submitted`
+                : 'Matches the live stage countdown clock.'}
+            </small>
+          </div>
+
+          <SyncedClock round={controlRound} />
+        </div>
+
+        {isHost && controlRound && (
+          <div className="pc-round-sync-controls">
+            <select
+              aria-label="Round to control"
+              value={String(controlRound.id)}
+              disabled={saving}
+              onChange={e => setSelectedRoundId(Number(e.target.value))}
+            >
+              {roundChoices.map(r => (
+                <option key={r.id} value={String(r.id)}>
+                  R{r.id} · {r.name}
+                </option>
+              ))}
+            </select>
+
+            <label className="field compact">
+              <span>Minutes</span>
+              <input
+                type="number"
+                min="1"
+                max="120"
+                aria-label="Stage round minutes"
+                value={minutesInput}
+                disabled={saving}
+                onChange={e => setMinutesInput(e.target.value)}
+              />
+            </label>
+
+            <button
+              type="button"
+              className="button small primary"
+              disabled={saving}
+              onClick={() =>
+                window.confirm(
+                  controlRoundOpen
+                    ? `Reset Round ${controlRound.id} deadline to ${parsedMinutes} minutes from now?`
+                    : `Open Round ${controlRound.id} for ${parsedMinutes} minutes?`
+                ) &&
+                act(
+                  () => api.updateRound(controlRound.id, 'open', parsedMinutes),
+                  controlRoundOpen
+                    ? `Round ${controlRound.id} deadline set to ${parsedMinutes} minutes.`
+                    : `Round ${controlRound.id} opened (${parsedMinutes} min).`
+                )
+              }
+            >
+              <Play size={14} weight="duotone" />
+              <span>{controlRoundOpen ? 'Set deadline' : 'Open round'}</span>
+            </button>
+
+            {controlRound.status === 'open' && (
+              <>
+                <button type="button" className="button small" disabled={saving} onClick={() => extendBy(2)}>
+                  <Plus size={14} weight="duotone" /> 2m
+                </button>
+                <button type="button" className="button small" disabled={saving} onClick={() => extendBy(5)}>
+                  <Plus size={14} weight="duotone" /> 5m
+                </button>
+                <button
+                  type="button"
+                  className="button small danger"
+                  disabled={saving}
+                  onClick={() =>
+                    window.confirm(`Close Round ${controlRound.id} now?`) &&
+                    act(() => api.updateRound(controlRound.id, 'closed'), `Round ${controlRound.id} closed.`)
+                  }
+                >
+                  <Stop size={14} weight="duotone" />
+                  <span>Close now</span>
+                </button>
+              </>
+            )}
+          </div>
+        )}
       </section>
 
       <div className="pc-console-grid">
         <section className="pc-card pc-audio" aria-label="Audio controls">
-        <div className="pc-section-head">
-          <h2>Audio</h2>
-          <div className="pc-section-actions">
-            <button type="button" className="pc-btn-ghost" onClick={handleTestAudio}>
-              <Waveform size={15} weight="duotone" />
-              <span>Test Audio</span>
-            </button>
+          <div className="pc-section-head">
+            <h2>Audio</h2>
+            <div className="pc-section-actions">
+              <button type="button" className="pc-btn-ghost" onClick={handleTestAudio}>
+                <Waveform size={15} weight="duotone" />
+                <span>Test Audio</span>
+              </button>
+              <button
+                type="button"
+                className="pc-btn-danger-ghost"
+                onClick={handleMuteAll}
+              >
+                <SpeakerSlash size={15} weight="duotone" />
+                <span>Mute All</span>
+              </button>
+            </div>
+          </div>
+
+          {audioHint && !connected && (
+            <div className="pc-audio-hint" role="status">
+              <span>{audioHint}</span>
+            </div>
+          )}
+
+          <div className="pc-audio-grid">
             <button
               type="button"
-              className="pc-btn-danger-ghost"
-              onClick={handleMuteAll}
+              className={`pc-tile ${bgmPlaying ? 'is-playing' : ''}`}
+              onClick={handleToggleBgm}
             >
-              <SpeakerSlash size={15} weight="duotone" />
-              <span>Mute All</span>
+              <span className="pc-tile-left">
+                {bgmPlaying ? <PauseCircle size={20} weight="duotone" /> : <MusicNotes size={20} weight="duotone" />}
+                <span className="pc-tile-text">
+                  <b>{bgmPlaying ? 'Pause BGM' : 'BGM'}</b>
+                  <small>{bgmPlaying ? 'Playing loop' : 'Background music'}</small>
+                </span>
+              </span>
+              <span className="pc-tile-right">
+                {bgmPlaying && <EqualizerBars />}
+                <kbd className="pc-keycap">M</kbd>
+              </span>
+            </button>
+
+            <button
+              type="button"
+              className={`pc-tile ${activeCue === 'tension' ? 'is-playing' : ''}`}
+              onClick={handleTension}
+            >
+              <span className="pc-tile-left">
+                <Heartbeat size={20} weight="duotone" />
+                <span className="pc-tile-text">
+                  <b>Tension</b>
+                  <small>2-min countdown</small>
+                </span>
+              </span>
+              <span className="pc-tile-right">
+                {activeCue === 'tension' && <EqualizerBars />}
+                <kbd className="pc-keycap">T</kbd>
+              </span>
+            </button>
+
+            <button
+              type="button"
+              className={`pc-tile ${activeCue === 'fanfare' ? 'is-playing' : ''}`}
+              onClick={handleFanfare}
+            >
+              <span className="pc-tile-left">
+                <Trophy size={20} weight="duotone" />
+                <span className="pc-tile-text">
+                  <b>Fanfare</b>
+                  <small>Winner reveal + confetti</small>
+                </span>
+              </span>
+              <span className="pc-tile-right">
+                {activeCue === 'fanfare' && <EqualizerBars />}
+                <kbd className="pc-keycap">W</kbd>
+              </span>
             </button>
           </div>
-        </div>
 
-        {audioHint && !connected && (
-          <div className="pc-audio-hint" role="status">
-            <span>{audioHint}</span>
+          <div className="pc-danger-row">
+            <button
+              type="button"
+              className="pc-tile pc-tile-danger"
+              onClick={handleRedAlert}
+            >
+              <span className="pc-tile-left">
+                <Siren size={20} weight="duotone" />
+                <span className="pc-tile-text">
+                  <b>Red Alert</b>
+                  <small>Siren + pulsing border</small>
+                </span>
+              </span>
+              <span className="pc-tile-right">
+                <kbd className="pc-keycap pc-keycap-danger">R</kbd>
+              </span>
+            </button>
           </div>
-        )}
 
-        <div className="pc-audio-grid">
-          <button
-            type="button"
-            className={`pc-tile ${bgmPlaying ? 'is-playing' : ''}`}
-            onClick={handleToggleBgm}
-          >
-            <span className="pc-tile-left">
-              {bgmPlaying ? <PauseCircle size={20} weight="duotone" /> : <MusicNotes size={20} weight="duotone" />}
-              <span className="pc-tile-text">
-                <b>{bgmPlaying ? 'Pause BGM' : 'BGM'}</b>
-                <small>{bgmPlaying ? 'Playing loop' : 'Background music'}</small>
-              </span>
-            </span>
-            <span className="pc-tile-right">
-              {bgmPlaying && <EqualizerBars />}
-              <kbd className="pc-keycap">M</kbd>
-            </span>
-          </button>
+          <div className="pc-alert-row">
+            <input
+              aria-label="Custom Red Alert announcement"
+              maxLength={300}
+              value={customAlertText}
+              onChange={e => setCustomAlertText(e.target.value)}
+              placeholder="Optional stage Red Alert text (defaults to Round 4 twist)…"
+            />
+            {redAlertActive && (
+              <button type="button" className="pc-btn-ghost" onClick={handleClearRedAlert}>
+                <X size={15} weight="duotone" />
+                <span>Clear Alert</span>
+              </button>
+            )}
+          </div>
 
-          <button
-            type="button"
-            className={`pc-tile ${activeCue === 'tension' ? 'is-playing' : ''}`}
-            onClick={handleTension}
-          >
-            <span className="pc-tile-left">
-              <Heartbeat size={20} weight="duotone" />
-              <span className="pc-tile-text">
-                <b>Tension</b>
-                <small>2-min countdown</small>
-              </span>
-            </span>
-            <span className="pc-tile-right">
-              {activeCue === 'tension' && <EqualizerBars />}
-              <kbd className="pc-keycap">T</kbd>
-            </span>
-          </button>
-
-          <button
-            type="button"
-            className={`pc-tile ${activeCue === 'fanfare' ? 'is-playing' : ''}`}
-            onClick={handleFanfare}
-          >
-            <span className="pc-tile-left">
-              <Trophy size={20} weight="duotone" />
-              <span className="pc-tile-text">
-                <b>Fanfare</b>
-                <small>Winner reveal + confetti</small>
-              </span>
-            </span>
-            <span className="pc-tile-right">
-              {activeCue === 'fanfare' && <EqualizerBars />}
-              <kbd className="pc-keycap">W</kbd>
-            </span>
-          </button>
-        </div>
-
-        <div className="pc-danger-row">
-          <button
-            type="button"
-            className="pc-tile pc-tile-danger"
-            onClick={handleRedAlert}
-          >
-            <span className="pc-tile-left">
-              <Siren size={20} weight="duotone" />
-              <span className="pc-tile-text">
-                <b>Red Alert</b>
-                <small>Siren + pulsing border</small>
-              </span>
-            </span>
-            <span className="pc-tile-right">
-              <kbd className="pc-keycap pc-keycap-danger">R</kbd>
-            </span>
-          </button>
-        </div>
-
-        <div className="pc-master-row">
-          <button
-            type="button"
-            className="pc-mute-icon"
-            onClick={handleQuickMuteToggle}
-            title={volume > 0 ? 'Mute volume' : 'Restore volume'}
-            aria-label={volume > 0 ? 'Mute volume' : 'Restore volume'}
-          >
-            {volume === 0 ? <SpeakerSlash size={17} weight="duotone" /> : <SpeakerHigh size={17} weight="duotone" />}
-          </button>
-          <label htmlFor="projector-volume" className="pc-master-label">
-            Master output
-          </label>
-          <input
-            id="projector-volume"
-            className="pc-fader"
-            type="range"
-            min="0"
-            max="100"
-            value={volume}
-            style={{ '--pc-vol': `${volume}%` }}
-            onChange={(e) => handleVolumeChange(e.target.value)}
-          />
-          <span className="pc-master-pct">{volume}%</span>
-        </div>
-      </section>
+          <div className="pc-master-row">
+            <button
+              type="button"
+              className="pc-mute-icon"
+              onClick={handleQuickMuteToggle}
+              title={volume > 0 ? 'Mute volume' : 'Restore volume'}
+              aria-label={volume > 0 ? 'Mute volume' : 'Restore volume'}
+            >
+              {volume === 0 ? <SpeakerSlash size={17} weight="duotone" /> : <SpeakerHigh size={17} weight="duotone" />}
+            </button>
+            <label htmlFor="projector-volume" className="pc-master-label">
+              Master output
+            </label>
+            <input
+              id="projector-volume"
+              className="pc-fader"
+              type="range"
+              min="0"
+              max="100"
+              value={volume}
+              style={{ '--pc-vol': `${volume}%` }}
+              onChange={(e) => handleVolumeChange(e.target.value)}
+            />
+            <span className="pc-master-pct">{volume}%</span>
+          </div>
+        </section>
 
         <div className="pc-preview-col" aria-label="Live 16:9 stage monitor preview">
           <Stage
@@ -425,6 +685,7 @@ export function ProjectorControl({ ctx }) {
             previewMode
             previewViewOverride={viewOverride}
             previewRedAlert={previewAlert}
+            previewCue={activeCue}
           />
         </div>
       </div>

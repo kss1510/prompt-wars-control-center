@@ -304,13 +304,14 @@ export function WavesShaderBackground({ className = '' }: { className?: string }
     let inView = true;
     let disposed = false;
     const start = performance.now();
+    let lastDraw = 0;
 
     const resizeCanvas = () => {
       const bounds = canvas.getBoundingClientRect();
-      const dpr = Math.min(window.devicePixelRatio || 1, 2);
-      const rawW = Math.max(1, Math.round(bounds.width * dpr));
-      const rawH = Math.max(1, Math.round(bounds.height * dpr));
-      const pixelScale = Math.min(1, Math.sqrt(2_000_000 / Math.max(1, rawW * rawH)));
+      const rawW = Math.max(1, Math.round(bounds.width));
+      const rawH = Math.max(1, Math.round(bounds.height));
+      // Soft blurred ambient waves render cleanly at a capped pixel budget without saturating software GPUs.
+      const pixelScale = Math.min(1, Math.sqrt(300_000 / Math.max(1, rawW * rawH)));
       const width = Math.max(1, Math.round(rawW * pixelScale));
       const height = Math.max(1, Math.round(rawH * pixelScale));
       if (canvas.width !== width || canvas.height !== height) {
@@ -329,10 +330,13 @@ export function WavesShaderBackground({ className = '' }: { className?: string }
     function render(now: number) {
       raf = 0;
       if (disposed || !visible || !inView) return;
-      resizeCanvas();
-      const seconds = (now - start) / 1000;
-      gl.uniform4f(uni.scene, canvas.width, canvas.height, seconds * -0.67, 4.0);
-      gl.drawArrays(gl.TRIANGLES, 0, 3);
+      if (lastDraw === 0 || now - lastDraw >= 32) {
+        lastDraw = now;
+        resizeCanvas();
+        const seconds = (now - start) / 1000;
+        gl.uniform4f(uni.scene, canvas.width, canvas.height, seconds * -0.67, 4.0);
+        gl.drawArrays(gl.TRIANGLES, 0, 3);
+      }
       requestRender();
     }
 

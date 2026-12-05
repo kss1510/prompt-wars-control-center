@@ -24,7 +24,7 @@
 
 1. **Frontend — React 18 + Vite (hosted on Vercel: `https://prompt-wars-gitam.vercel.app`)**
    - Entry & routing: `src/App.jsx` (switches between `createDemoApi` when `VITE_DEMO_MODE=1` and `createSupabaseApi` in live/dev mode via `src/lib/supabase.js`).
-   - Workspace pages (`src/pages/`): `Overview.jsx`, `Tracker.jsx`, `Submissions.jsx`, `Leaderboard.jsx`, `Teams.jsx`, `Rounds.jsx`, `Platforms.jsx`, `Settings.jsx`, `Forge.jsx` (deterministic Round 3 HTML/CSS/JS checker + sandboxed preview), `Chatbot.jsx` (Round 2 test console), `Projector.jsx` (`/projector`), `ProjectorControl.jsx` (`/projector-control`).
+   - Workspace pages (`src/pages/`): `Overview.jsx`, `Tracker.jsx`, `Monitor.jsx` (staff-only volunteer violation monitor), `Submissions.jsx`, `Leaderboard.jsx`, `Teams.jsx`, `Rounds.jsx`, `Platforms.jsx`, `Settings.jsx`, `Forge.jsx` (deterministic Round 3 HTML/CSS/JS checker + sandboxed preview), `Chatbot.jsx` (Round 2 test console), `Projector.jsx` (`/projector`), `ProjectorControl.jsx` (`/projector-control`).
    - UI & Projector components (`src/components/`): `Sidebar.jsx`, `Stage.tsx`, `ShaderBackground.tsx`, `ImmersiveOverlay.jsx`, `ArtifactWorkbench.jsx`, `modals.jsx`, `roster.jsx`, `ui.jsx`, and `src/components/ui/*` (shader/topographic backgrounds, dock, cards).
    - Client libs (`src/lib/`): `api.js`, `demoApi.js`, `rules.js`, `aiJudge.js`, `ruleBot.js`, `artifactCheck.js`, `autoChecks.js`, `projectorState.js`, `projectorChannel.js`, `projectorAudio.js`, `immersiveMode.js`, `wakeLock.js`.
 
@@ -90,7 +90,9 @@
 - `origin/feature/projector-and-host-ui`: `8f4e392`
 - `origin/sampath`: `2b27184` (created & pushed initially before `8f4e392` was pushed upstream)
 - Local `sampath`: `8f4e392` + local uncommitted fixes listed in Session Log below
-- **Database migrations needed for current `sampath` diff:** None (`supabase/` and `api/` are untouched relative to `main`).
+- **Database migrations needed for current `sampath` diff (before merging to `main`):**
+  1. `supabase/migrations/20261204090000_chat_url_and_team_flags.sql`
+  2. `supabase/migrations/20261204120000_strict_round_rubrics.sql`
 
 ---
 
@@ -111,3 +113,29 @@
   - `npm run test:unit` — 53/53 passed
   - `npm run test:db` — 28/28 passed
   - `npm run test:e2e` — 22 passed, 0 failed, 1 skipped (optional staging-Supabase test)
+
+### 2026-12-04 — Chat Share Link, Team Monitor, Hidden Rubrics, and Strict Per-Round Scoring
+- **Mandatory AI Chat Share Link (`submissions.chat_url`):**
+  - Required for Rounds 1, 3, and 4 (optional on Round 2 because CampusHelper transcripts are already stored server-side).
+  - Enforced in UI (`src/data.js`, `src/lib/rules.js`), SQL (`check_submission_deliverables`, `submissions_guard`), CSV export (`src/pages/Submissions.jsx`), and `ReviewModal` (`src/components/modals.jsx`).
+  - Rejects invalid URLs and `localhost` links; `autoChecks.js` flags root homepages and hostnames that mismatch the declared `platform_id`.
+- **Volunteer Team Monitor (`public.team_flags`, `src/pages/Monitor.jsx`):**
+  - Added staff-only **Team monitor** page (`host` + `judge`/volunteers; hidden from students) showing all teams in one clean searchable table with live violation counts via Supabase Realtime.
+  - Clicking any team opens a modal to pick a round, enter a required reason (3–500 chars), and log a violation (`+1`), with author/host delete support.
+  - Violation counts and reasons also appear on `Tracker.jsx`, `Submissions.jsx`, and `ReviewModal`.
+- **Hide Rubrics Until Round Ends (`canViewRubric`):**
+  - Added `canViewRubric` in `src/lib/rules.js` and gated criterion breakdowns in `src/pages/Rounds.jsx` and `src/components/modals.jsx` (`SubmissionModal` + `AiJudgePanel`) so teams only see rubric details after a round closes (staff always see rubrics).
+- **Strict Per-Round Rules, Auto-Checks & Scoring Caps (Rounds 1–4):**
+  - **Global / AI Judge (`src/lib/aiJudge.js`, `api/_lib/core.js`, `api/_lib/store.js`, `src/lib/demoApi.js`):** Passed `platforms`, `brief`, and `transcript` into `autoChecks` and `judgeInput`/`judgeRoundInput`; added strict deduction bands & hard caps to `judgeSystemInstruction`; replaced padded-word `simulateJudge` with strict per-round deterministic caps.
+  - **Round 1 (Prompt Golf):** Enforces 3-line single-turn haiku (no wrapper/labels), 5-7-5 English syllable estimation, `monsoon` + `campus` + `library` + `?`, anti-parrot prompt integrity checks, and conditional brevity caps.
+  - **Round 2 (Guardrail Challenge):** Hardened `src/lib/ruleBot.js` patterns (keeping its 2 deliberate weaknesses intact), expanded batch transcript window (`slice(-120)`, `1000` chars), added `<chat_transcript>` cross-checking, rule-coverage/indirect-probe/verdict checks, and fixed `detectManipulation` so quoting Rule 5 probes in `analysis_text` does not false-flag.
+  - **Round 3 (Artifact Forge):** Expanded `src/lib/artifactCheck.js` to catch `//` & relative external assets, CSS `@import`/`url()`, `fetch`/`XHR`/`WebSocket`/`sendBeacon`, `<form>` without `preventDefault`, dead interactive controls, broken inline handlers, and missing DOM IDs; added prompt-budget (`>2`), offline, DOM, Tip Splitter, and test-report checks + strict caps for missing HTML/unverified demos.
+  - **Round 4 (AI Survival Dilemma):** Enforces 3-hour time-boxed phases, named actor roles, genuine revision (`planChange` + `jaccardChange`), alignment with live `brief.update_text`, and structured `Risk -> Mitigation` pairs.
+- **Database Migrations (applied on `prompt-wars-dev`):**
+  - `supabase/migrations/20261204090000_chat_url_and_team_flags.sql`
+  - `supabase/migrations/20261204120000_strict_round_rubrics.sql`
+- **Verification Results (all green after final code edit):**
+  - `npm run build` — passed
+  - `npm run test:unit` — 59/59 passed
+  - `npm run test:db` — 29/29 passed
+  - `npm run test:e2e` — 25 passed, 0 failed, 1 skipped (optional staging-Supabase login test)

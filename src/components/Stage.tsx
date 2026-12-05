@@ -4,9 +4,17 @@ import { MAX_TOTAL, ROUNDS } from '../data';
 import { WavesShaderBackground } from './ui/WavesShaderBackground';
 import { createProjectorAudio } from '../lib/projectorAudio';
 import { openProjectorChannel } from '../lib/projectorChannel';
-import { resolveProjectorState, ROUND_4_DRAFT_KEY } from '../lib/projectorState';
-import { isRoundAccepting } from '../lib/rules';
+import {
+  readProjectorView,
+  readProjectorVolume,
+  resolveProjectorState,
+  ROUND_4_DRAFT_KEY,
+  VALID_VIEWS,
+  writeProjectorView,
+  writeProjectorVolume
+} from '../lib/projectorState';
 import { useWakeLock } from '../lib/wakeLock';
+import { serverNow } from '../lib/clock';
 import { Cpu, EyeSlash, SpeakerHigh, Trophy } from '@phosphor-icons/react';
 
 interface ConfettiCanvasProps {
@@ -83,22 +91,24 @@ export interface StageProps {
   previewMode?: boolean;
   previewViewOverride?: string | null;
   previewRedAlert?: string | null;
+  previewCue?: string | null;
 }
 
 export function Stage({
   ctx,
   previewMode = false,
   previewViewOverride = null,
-  previewRedAlert = null
+  previewRedAlert = null,
+  previewCue = null
 }: StageProps) {
   const { d, board } = ctx;
   const [audioUnlocked, setAudioUnlocked] = useState(previewMode);
-  const [viewOverride, setViewOverride] = useState('auto');
+  const [viewOverride, setViewOverride] = useState(() => readProjectorView('auto'));
   const [bgmPlaying, setBgmPlaying] = useState(false);
-  const [volume, setVolume] = useState(0.8);
+  const [volume, setVolume] = useState(() => readProjectorVolume(0.8));
   const [redAlert, setRedAlert] = useState<{ text: string; at: number } | null>(null);
   const [confetti, setConfetti] = useState(false);
-  const [now, setNow] = useState(() => Date.now());
+  const [now, setNow] = useState(() => serverNow());
   const [scale, setScale] = useState(() => (previewMode ? 0.333 : 0.65));
 
   const viewportRef = useRef<HTMLDivElement | null>(null);
@@ -113,6 +123,7 @@ export function Stage({
 
   if (!previewMode && !audioRef.current) {
     audioRef.current = createProjectorAudio();
+    audioRef.current.setVolume(volume);
   }
 
   // Scale the fixed 1920x1080 stage canvas cleanly to fit its container.
@@ -147,14 +158,24 @@ export function Stage({
   const triggerRedAlert = useCallback((customText?: string | null) => {
     window.clearTimeout(alertTimerRef.current);
     setRedAlert({ text: getTwistText(customText), at: Date.now() });
-    if (!previewMode) audioRef.current?.playSiren();
+    if (!previewMode) {
+      audioRef.current?.unlock();
+      audioRef.current?.playSiren();
+    }
     alertTimerRef.current = window.setTimeout(() => setRedAlert(null), 20000);
   }, [getTwistText, previewMode]);
+
+  const clearRedAlert = useCallback(() => {
+    window.clearTimeout(alertTimerRef.current);
+    setRedAlert(null);
+    if (!previewMode) audioRef.current?.stopSiren?.();
+  }, [previewMode]);
 
   const triggerFanfare = useCallback(() => {
     if (previewMode) return;
     window.clearTimeout(confettiTimerRef.current);
     setConfetti(true);
+    audioRef.current?.unlock();
     audioRef.current?.playFanfare();
     confettiTimerRef.current = window.setTimeout(() => setConfetti(false), 12000);
   }, [previewMode]);
@@ -176,6 +197,13 @@ export function Stage({
     }
   }, [previewMode]);
 
+  const enableAudioOnly = useCallback((e?: React.MouseEvent) => {
+    e?.stopPropagation();
+    if (previewMode) return;
+    audioRef.current?.unlock();
+    setAudioUnlocked(true);
+  }, [previewMode]);
+
   const enableAudioAndFullscreen = useCallback(() => {
     if (previewMode) return;
     audioRef.current?.unlock();
@@ -187,7 +215,7 @@ export function Stage({
 
   // Tick timer smoothly.
   useEffect(() => {
-    const id = window.setInterval(() => setNow(Date.now()), previewMode ? 1000 : 250);
+    const id = window.setInterval(() => setNow(serverNow()), previewMode ? 1000 : 250);
     return () => window.clearInterval(id);
   }, [previewMode]);
 
@@ -214,7 +242,7 @@ export function Stage({
     if (seenReleaseRef.current === undefined) {
       seenReleaseRef.current = releasedAt;
       if (!previewMode && releasedAt) {
-        const ageMs = Date.now() - new Date(releasedAt).getTime();
+        const ageMs = serverNow() - new Date(releasedAt).getTime();
         if (ageMs >= 0 && ageMs < 15000) triggerRedAlert(r4Brief?.update_text);
       }
       return;
@@ -269,7 +297,20 @@ export function Stage({
     });
   }, [previewMode, audioUnlocked, bgmPlaying, volume, viewOverride, state.activeView, state.autoView, state.hideStandings, redAlert, confetti]);
 
-  // BroadcastChannel remote listener (disabled in previewMode).
+  const broadcastStateRef = useRef(broadcastState);
+  const triggerRedAlertRef = useRef(triggerRedAlert);
+  const clearRedAlertRef = useRef(clearRedAlert);
+  const triggerFanfareRef = useRef(triggerFanfare);
+  const stopAllAudioRef = useRef(stopAllAudio);
+  const reloadRef = useRef(ctx.reload);
+  broadcastStateRef.current = broadcastState;
+  triggerRedAlertRef.current = triggerRedAlert;
+  clearRedAlertRef.current = clearRedAlert;
+  triggerFanfareRef.current = triggerFanfare;
+  stopAllAudioRef.current = stopAllAudio;
+  reloadRef.current = ctx.reload;
+
+  // BroadcastChannel remote listener (opened once per mount; disabled in previewMode).
   useEffect(() => {
     if (previewMode) return;
     const channel = openProjectorChannel();
@@ -281,57 +322,80 @@ export function Stage({
       if (!msg || typeof msg !== 'object') return;
       switch (msg.type) {
         case 'PING':
-          broadcastState();
+          broadcastStateRef.current();
           break;
         case 'TOGGLE_BGM':
+          audioRef.current?.unlock();
           audioRef.current?.toggleBgm();
           break;
         case 'SET_BGM':
+          audioRef.current?.unlock();
           if (msg.playing) audioRef.current?.playBgm();
           else audioRef.current?.pauseBgm();
           break;
         case 'PLAY_TENSION':
+          audioRef.current?.unlock();
           audioRef.current?.playTension();
           break;
         case 'TRIGGER_RED_ALERT':
-          triggerRedAlert(msg.text);
+          triggerRedAlertRef.current(msg.text);
+          break;
+        case 'CLEAR_RED_ALERT':
+          clearRedAlertRef.current();
           break;
         case 'PLAY_FANFARE':
-          triggerFanfare();
+          triggerFanfareRef.current();
           break;
         case 'TEST_AUDIO':
+          audioRef.current?.unlock();
           audioRef.current?.playTestBeep();
           break;
         case 'MUTE_ALL':
-          stopAllAudio();
+          stopAllAudioRef.current();
           break;
         case 'SET_VOLUME':
+          writeProjectorVolume(msg.volume);
           audioRef.current?.setVolume(msg.volume);
           break;
         case 'SET_VIEW':
-          if (['auto', 'timer', 'leaderboard', 'suspense'].includes(msg.view)) {
+          if (VALID_VIEWS.includes(msg.view)) {
+            writeProjectorView(msg.view);
             setViewOverride(msg.view);
           }
+          break;
+        case 'RELOAD_DATA':
+          reloadRef.current?.({ clearError: false });
           break;
         default:
           break;
       }
     };
 
+    const onStorage = (e: StorageEvent) => {
+      if (e.key === 'pw-projector-view' && VALID_VIEWS.includes(e.newValue || '')) {
+        setViewOverride(e.newValue as string);
+      } else if (e.key === 'pw-projector-vol' && e.newValue !== null) {
+        const nextVol = Number(e.newValue);
+        if (Number.isFinite(nextVol)) audioRef.current?.setVolume(nextVol);
+      }
+    };
+
     channel.addEventListener('message', onMessage);
+    window.addEventListener('storage', onStorage);
     const onBeforeUnload = () => {
       try { channel.postMessage({ type: 'PROJECTOR_CLOSED' }); } catch { /* ignore */ }
     };
     window.addEventListener('beforeunload', onBeforeUnload);
-    broadcastState();
+    broadcastStateRef.current();
 
     return () => {
       window.removeEventListener('beforeunload', onBeforeUnload);
+      window.removeEventListener('storage', onStorage);
       channel.removeEventListener('message', onMessage);
       channel.close();
       channelRef.current = null;
     };
-  }, [previewMode, broadcastState, stopAllAudio, triggerFanfare, triggerRedAlert]);
+  }, [previewMode]);
 
   // Keep /projector-control updated whenever state changes.
   useEffect(() => {
@@ -359,37 +423,48 @@ export function Stage({
   }, [previewMode, stopAllAudio, toggleFullscreen, triggerFanfare, triggerRedAlert]);
 
   const timerRound = state.timerRound;
-  const timerOpen = isRoundAccepting(timerRound, now);
-  const msRemaining = timerRound?.closes_at ? Math.max(0, new Date(timerRound.closes_at).getTime() - now) : 0;
+  const timerOpen = state.timerStatus === 'open';
+  const timerClosed = state.timerStatus === 'closed';
+  const msRemaining = state.timerMsRemaining;
   const minutes = Math.floor(msRemaining / 60000);
   const seconds = Math.floor((msRemaining % 60000) / 1000);
   const isTwoMinWarning = timerOpen && msRemaining > 0 && msRemaining <= 120000;
   const isFinalMinute = timerOpen && msRemaining > 0 && msRemaining <= 60000;
   const pctSubmitted = teamsTotal > 0 ? Math.min(100, (state.timerSubmittedCount / teamsTotal) * 100) : 0;
+  const showWinnerBadge = (!previewMode && confetti) || (previewMode && previewCue === 'fanfare');
 
   return (
     <div
       ref={viewportRef}
       className={`stage-viewport ${previewMode ? 'is-preview' : 'is-fullscreen'}`}
     >
-      <WavesShaderBackground className={previewMode ? 'stage-waves-mini' : 'stage-waves-fixed'} />
+      {previewMode ? (
+        <div className="stage-waves-mini" aria-hidden="true" />
+      ) : (
+        <WavesShaderBackground className="stage-waves-fixed" />
+      )}
       <div className={previewMode ? 'stage-scrim-mini' : 'stage-scrim'} aria-hidden="true" />
 
       {!previewMode && <ConfettiCanvas active={confetti} />}
 
       {!previewMode && !audioUnlocked && (
-        <button
-          type="button"
+        <div
+          role="button"
+          tabIndex={0}
           className="projector-unlock-overlay"
           onClick={enableAudioAndFullscreen}
+          onKeyDown={e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); enableAudioAndFullscreen(); } }}
           data-testid="projector-unlock"
         >
           <div className="projector-unlock-card">
             <SpeakerHigh size={44} weight="duotone" />
             <h1>Click to Enable Audio &amp; Fullscreen</h1>
             <p>Unlocks browser sound playback and enters wall-display mode.</p>
+            <button type="button" className="button small" onClick={enableAudioOnly}>
+              Enable audio without fullscreen
+            </button>
           </div>
-        </button>
+        </div>
       )}
 
       <div
@@ -598,7 +673,7 @@ export function Stage({
               </span>
             </div>
           </div>
-          {!previewMode && confetti && (
+          {showWinnerBadge && (
             <div className="stage-winner-badge stage-label">
               <Trophy size={26} weight="duotone" />
               <span>Winner reveal</span>
@@ -616,11 +691,15 @@ export function Stage({
                 className={`stage-timer ${isFinalMinute ? 'critical' : isTwoMinWarning ? 'warning' : ''} ${!timerOpen ? 'idle' : ''}`}
                 aria-label="Round countdown"
               >
-                {timerOpen ? `${String(minutes).padStart(2, '0')}:${String(seconds).padStart(2, '0')}` : '00:00'}
+                {timerClosed ? '00:00' : `${String(minutes).padStart(2, '0')}:${String(seconds).padStart(2, '0')}`}
               </div>
               {!timerOpen && (
                 <p className="stage-body stage-substatus">
-                  {timerRound?.status === 'closed' ? 'Round closed' : 'Waiting for round to open'}
+                  {timerClosed
+                    ? 'Round closed'
+                    : timerRound?.duration_minutes
+                      ? `Ready · ${timerRound.duration_minutes} min — waiting to open`
+                      : 'Waiting for round to open'}
                 </p>
               )}
               <div className="stage-progress-card">

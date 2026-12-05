@@ -1,5 +1,6 @@
-import React, { useEffect, useState } from 'react';
+import React from 'react';
 import { ClipboardText, Flask, X } from '@phosphor-icons/react';
+import { useSyncedNow } from '../lib/clock';
 
 export function Field({label,hint,children}){return <label className="field"><span>{label}</span>{children}{hint&&<small className="hint">{hint}</small>}</label>}
 export function Modal({title,close,children,wide}){return <div className="modal-backdrop" onMouseDown={e=>{if(e.target===e.currentTarget)close()}}><section className={`modal ${wide?'wide':''}`} role="dialog" aria-label={title}><div className="modal-head"><h2>{title}</h2><button className="icon-button" onClick={close} aria-label="Close"><X size={18} weight="duotone"/></button></div>{children}</section></div>}
@@ -13,8 +14,7 @@ export function fmtTime(v) { return v ? new Date(v).toLocaleTimeString([], { hou
 
 /** Live countdown to a deadline; shows "Closed" once passed. */
 export function Countdown({ until }) {
-  const [now, setNow] = useState(Date.now());
-  useEffect(() => { const id = setInterval(() => setNow(Date.now()), 1000); return () => clearInterval(id); }, []);
+  const now = useSyncedNow(1000);
   if (!until) return null;
   const ms = new Date(until) - now;
   if (ms <= 0) return <span className="countdown closed">Closed</span>;
@@ -24,8 +24,9 @@ export function Countdown({ until }) {
 
 /** Status chip for a round: upcoming / open (with countdown) / closed. */
 export function RoundState({ round }) {
+  const now = useSyncedNow(1000);
   if (!round) return null;
-  const closed = round.status === 'closed' || (round.closes_at && new Date(round.closes_at) <= new Date());
+  const closed = round.status === 'closed' || (round.closes_at && new Date(round.closes_at).getTime() <= now);
   if (closed) return <span className="tag round-closed">Closed</span>;
   if (round.status === 'open') return <span className="tag round-open">Open · <Countdown until={round.closes_at} /></span>;
   return <span className="tag">Upcoming · {round.duration_minutes} min</span>;

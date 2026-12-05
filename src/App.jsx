@@ -5,7 +5,8 @@ import { supabase, configured, demoMode } from './lib/supabase';
 import { createSupabaseApi } from './lib/api';
 import { createDemoApi } from './lib/demoApi';
 import { MAX_TOTAL, EVENT_DEFAULTS } from './data';
-import { buildLeaderboard, roundFor, normalizeNames, teamRegistrationError, isRoundClosed } from './lib/rules';
+import { buildLeaderboard, roundFor, normalizeNames, teamRegistrationError, isRoundAccepting, isRoundClosed } from './lib/rules';
+import { serverNow, syncClockWithOrigin } from './lib/clock';
 import { DemoBanner } from './components/ui';
 import { SubmissionModal, ReviewModal, TeamModal, ImportModal } from './components/modals';
 import { Overview } from './pages/Overview';
@@ -26,6 +27,7 @@ import { Sidebar, MobileTopBar } from './components/Sidebar';
 import { ImmersiveOverlay } from './components/ImmersiveOverlay';
 import { useWakeLock } from './lib/wakeLock';
 import { useImmersiveMode } from './lib/immersiveMode';
+import { notifyProjectorReload } from './lib/projectorChannel';
 import {
   ArrowsClockwise,
   ChatCircleDots,
@@ -116,6 +118,7 @@ export default function App() {
     finally { setLoading(false); }
   }, [session?.user?.id]);
 
+  useEffect(() => { syncClockWithOrigin(); }, []);
   useEffect(() => {
     if (!api) { setLoading(false); setAuthChecked(true); return; }
     api.auth.getSession().then(s => { setSession(s); setAuthChecked(true); if (!s) setLoading(false); });
@@ -123,11 +126,34 @@ export default function App() {
   }, []);
   useEffect(() => { if (session?.user) loadData(); }, [session?.user?.id, loadData]);
   // One score save emits several change events; coalesce them so ~60 open browsers reload once, not six times.
+  // Also refresh on focus/visibility recovery (and gentle 15s Supabase poll) so dropped Realtime updates
+  // never leave a student's submit button stuck disabled after a round is extended.
   useEffect(() => {
     if (!session) return;
     let timer = null;
-    const stop = api.subscribe(() => { clearTimeout(timer); timer = setTimeout(() => loadData({ clearError: false }), 600); });
-    return () => { clearTimeout(timer); stop(); };
+    let lastSyncAt = Date.now();
+    const refresh = () => {
+      lastSyncAt = Date.now();
+      loadData({ clearError: false });
+    };
+    const stop = api.subscribe(() => { clearTimeout(timer); timer = setTimeout(refresh, 600); });
+    const onResume = () => {
+      if (document.visibilityState === 'visible' && Date.now() - lastSyncAt >= 3000) refresh();
+    };
+    window.addEventListener('focus', onResume);
+    document.addEventListener('visibilitychange', onResume);
+    const poll = api.mode === 'supabase'
+      ? window.setInterval(() => {
+          if (document.visibilityState === 'visible' && Date.now() - lastSyncAt >= 12000) refresh();
+        }, 15000)
+      : null;
+    return () => {
+      clearTimeout(timer);
+      if (poll) window.clearInterval(poll);
+      window.removeEventListener('focus', onResume);
+      document.removeEventListener('visibilitychange', onResume);
+      stop();
+    };
   }, [session?.user?.id, loadData]);
 
   /** Host: re-run the AI judge for one submission now. */
@@ -147,9 +173,13 @@ export default function App() {
   useEffect(() => {
     if (!api || d?.profile?.role !== 'host' || !d?.settings?.ai_judging) return;
     const tick = async () => {
+      const now = serverNow();
+      for (const r of d.rounds || []) {
+        if (isRoundAccepting(r, now)) aiAttempts.current[r.id] = 0;
+      }
       if (aiRunning.current) return;
-      const stale = Date.now() - 180000;
-      const due = (d.rounds || []).filter(r => isRoundClosed(r) && (aiAttempts.current[r.id] || 0) < 8 && (d.submissions || []).some(s =>
+      const stale = now - 180000;
+      const due = (d.rounds || []).filter(r => isRoundClosed(r, now) && (aiAttempts.current[r.id] || 0) < 8 && (d.submissions || []).some(s =>
         s.round_id === r.id && s.status !== 'Rejected' && (s.ai_status === 'pending' || s.ai_status === 'failed' || (s.ai_status === 'scoring' && new Date(s.updated_at || s.created_at).getTime() < stale))));
       if (!due.length) return;
       aiRunning.current = true;
@@ -174,7 +204,7 @@ export default function App() {
   /** Run a write, show the database's message on failure, reload shared data on success. */
   const act = useCallback(async (fn, message) => {
     setSaving(true); setError('');
-    try { const result = await fn(); if (message) say(message); await loadData(); return result ?? true; }
+    try { const result = await fn(); if (message) say(message); await loadData(); notifyProjectorReload(); return result ?? true; }
     catch (e) { fail(e); return false; }
     finally { setSaving(false); }
   }, [loadData]);
