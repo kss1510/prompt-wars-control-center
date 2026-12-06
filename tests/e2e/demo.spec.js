@@ -866,3 +866,28 @@ test('extending Round 2 after close or expiry keeps submission, edit, and chatbo
   await editDialog.getByRole('button', { name: 'Save changes' }).click();
   await expect(page.getByText('Submission updated.')).toBeVisible();
 });
+
+test('submission modal preserves unsaved drafts across accidental close and clears after submit', async ({ page }) => {
+  await hostOpensRounds(page, 'Prompt Golf');
+  await as(page, 'Asha (demo)');
+  const card = roundCard(page, 'Prompt Golf');
+  await card.getByLabel('AI platform for Round 1').selectOption({ label: 'ChatGPT' });
+  await card.getByRole('button', { name: 'Submit work' }).click();
+
+  const d1 = page.getByRole('dialog', { name: 'Submit team work' });
+  await d1.getByLabel('Submission title').fill('Drafted haiku');
+  await d1.getByLabel('Prompt used *').fill('Short campus monsoon haiku');
+  // Wait >250ms for debounced draft save, then close without submitting.
+  await page.waitForTimeout(350);
+  await d1.getByRole('button', { name: 'Cancel' }).click();
+
+  await card.getByRole('button', { name: 'Submit work' }).click();
+  const d2 = page.getByRole('dialog', { name: 'Submit team work' });
+  await expect(d2.getByText('Unsaved draft restored from this browser.')).toBeVisible();
+  await expect(d2.getByLabel('Submission title')).toHaveValue('Drafted haiku');
+  await expect(d2.getByLabel('Prompt used *')).toHaveValue('Short campus monsoon haiku');
+  await d2.getByLabel('Generated output *').fill('Monsoon rain falls down\nQuiet college library\nWill clouds clear soon?');
+  await d2.getByLabel('AI chat share link *').fill('https://chatgpt.com/share/draft-ok');
+  await d2.getByRole('button', { name: 'Submit for review' }).click();
+  await expect(page.getByText('Submission sent for review.')).toBeVisible();
+});

@@ -1,27 +1,12 @@
-import React from 'react';
+import React, { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { RosterEditor, rosterRows, rosterArrays } from './components/roster.jsx';
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { supabase, configured, demoMode } from './lib/supabase';
+import { supabase, configured } from './lib/supabase';
 import { createSupabaseApi } from './lib/api';
-import { createDemoApi } from './lib/demoApi';
 import { MAX_TOTAL, EVENT_DEFAULTS } from './data';
-import { buildLeaderboard, roundFor, normalizeNames, teamRegistrationError, isRoundAccepting, isRoundClosed } from './lib/rules';
+import { buildLeaderboard, roundFor, teamRegistrationError, isRoundAccepting, isRoundClosed } from './lib/rules';
 import { serverNow, syncClockWithOrigin } from './lib/clock';
 import { DemoBanner } from './components/ui';
-import { SubmissionModal, ReviewModal, TeamModal, ImportModal } from './components/modals';
 import { Overview } from './pages/Overview';
-import { Submissions } from './pages/Submissions';
-import { Tracker } from './pages/Tracker';
-import { Leaderboard } from './pages/Leaderboard';
-import { TeamsPage } from './pages/Teams';
-import { RoundsPage } from './pages/Rounds';
-import { PlatformsPage } from './pages/Platforms';
-import { SettingsPage } from './pages/Settings';
-import { ForgePage } from './pages/Forge';
-import { ChatbotPage } from './pages/Chatbot';
-import { MonitorPage } from './pages/Monitor';
-import { Projector } from './pages/Projector';
-import { ProjectorControl } from './pages/ProjectorControl';
 import { TopographicLines } from './components/ui/topographic-lines';
 import { Sidebar, MobileTopBar } from './components/Sidebar';
 import { ImmersiveOverlay } from './components/ImmersiveOverlay';
@@ -47,7 +32,26 @@ import {
   X
 } from '@phosphor-icons/react';
 
-const api = demoMode ? createDemoApi() : configured ? createSupabaseApi(supabase) : null;
+const Submissions = lazy(() => import('./pages/Submissions').then(m => ({ default: m.Submissions })));
+const Tracker = lazy(() => import('./pages/Tracker').then(m => ({ default: m.Tracker })));
+const Leaderboard = lazy(() => import('./pages/Leaderboard').then(m => ({ default: m.Leaderboard })));
+const TeamsPage = lazy(() => import('./pages/Teams').then(m => ({ default: m.TeamsPage })));
+const RoundsPage = lazy(() => import('./pages/Rounds').then(m => ({ default: m.RoundsPage })));
+const PlatformsPage = lazy(() => import('./pages/Platforms').then(m => ({ default: m.PlatformsPage })));
+const SettingsPage = lazy(() => import('./pages/Settings').then(m => ({ default: m.SettingsPage })));
+const ForgePage = lazy(() => import('./pages/Forge').then(m => ({ default: m.ForgePage })));
+const ChatbotPage = lazy(() => import('./pages/Chatbot').then(m => ({ default: m.ChatbotPage })));
+const MonitorPage = lazy(() => import('./pages/Monitor').then(m => ({ default: m.MonitorPage })));
+const Projector = lazy(() => import('./pages/Projector').then(m => ({ default: m.Projector })));
+const ProjectorControl = lazy(() => import('./pages/ProjectorControl').then(m => ({ default: m.ProjectorControl })));
+const SubmissionModal = lazy(() => import('./components/modals').then(m => ({ default: m.SubmissionModal })));
+const ReviewModal = lazy(() => import('./components/modals').then(m => ({ default: m.ReviewModal })));
+const TeamModal = lazy(() => import('./components/modals').then(m => ({ default: m.TeamModal })));
+const ImportModal = lazy(() => import('./components/modals').then(m => ({ default: m.ImportModal })));
+
+const isDemoBuild = import.meta.env.VITE_DEMO_MODE === '1';
+const demoApiPromise = isDemoBuild ? import('./lib/demoApi').then(m => m.createDemoApi()) : null;
+const supabaseApi = !isDemoBuild && configured ? createSupabaseApi(supabase) : null;
 
 const NAV = [
   { id: 'overview', label: 'Overview', icon: SquaresFour, group: 'Live' },
@@ -66,8 +70,9 @@ const NAV = [
 const EMPTY = { teams: [], memberships: [], submissions: [], scores: [], roundScores: [], settings: EVENT_DEFAULTS, rounds: [], platforms: [], selections: [], profiles: [], audit: [], briefs: [], judgeNotes: [], chatConfig: null, chatMessages: [], teamFlags: [] };
 
 export default function App() {
+  const [api, setApi] = useState(() => supabaseApi);
   const [session, setSession] = useState(null);
-  const [authChecked, setAuthChecked] = useState(!api);
+  const [authChecked, setAuthChecked] = useState(!isDemoBuild && !supabaseApi);
   const [d, setD] = useState(null);
   const [pathname, setPathname] = useState(() => window.location.pathname || '/');
   const [page, setPage] = useState(() => window.location.pathname === '/projector-control' ? 'projector-control' : 'overview');
@@ -78,6 +83,23 @@ export default function App() {
   const [saving, setSaving] = useState(false);
   const [sidebarCollapsed, setSidebarCollapsed] = useState(() => { try { return localStorage.getItem('pw-sidebar-collapsed') === '1'; } catch { return false; } });
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
+
+  const dRef = useRef(d);
+  const sessionRef = useRef(session);
+  const loadSeqRef = useRef(0);
+  const inFlightRef = useRef(false);
+  const queuedRef = useRef(null);
+  dRef.current = d;
+  sessionRef.current = session;
+
+  useEffect(() => {
+    if (!demoApiPromise) return;
+    let cancelled = false;
+    demoApiPromise.then(inst => {
+      if (!cancelled) setApi(inst);
+    });
+    return () => { cancelled = true; };
+  }, []);
 
   const toggleSidebarCollapsed = useCallback(() => {
     setSidebarCollapsed(prev => {
@@ -107,55 +129,161 @@ export default function App() {
 
   // Each confirmation gets its own 4 seconds; a newer message cancels the older message's timer.
   const noticeTimer = useRef(null);
-  const say = msg => { window.clearTimeout(noticeTimer.current); setNotice(msg); noticeTimer.current = window.setTimeout(() => setNotice(''), 4000); };
-  const fail = err => { console.error(err); setError(err?.message || String(err)); };
+  useEffect(() => () => window.clearTimeout(noticeTimer.current), []);
+  const say = useCallback(msg => {
+    window.clearTimeout(noticeTimer.current);
+    setNotice(msg);
+    noticeTimer.current = window.setTimeout(() => setNotice(''), 4000);
+  }, []);
+  const fail = useCallback(err => { console.error(err); setError(err?.message || String(err)); }, []);
 
-  const loadData = useCallback(async ({ clearError = true } = {}) => {
-    if (!api || !session?.user) return;
+  const loadData = useCallback(async ({ clearError = true, tables = null } = {}) => {
+    const user = sessionRef.current?.user;
+    if (!api || !user) return;
+    if (inFlightRef.current) {
+      const prev = queuedRef.current;
+      if (!prev || prev.tables === null || tables === null) {
+        queuedRef.current = { clearError: Boolean(prev?.clearError || clearError), tables: null };
+      } else {
+        queuedRef.current = {
+          clearError: Boolean(prev.clearError || clearError),
+          tables: [...new Set([...prev.tables, ...tables])]
+        };
+      }
+      return;
+    }
+    inFlightRef.current = true;
+    const seq = ++loadSeqRef.current;
+    const includeHtml = window.location.pathname !== '/projector';
     setLoading(true);
-    try { setD(await api.loadAll(session.user)); if (clearError) setError(''); }
-    catch (e) { fail(e); }
-    finally { setLoading(false); }
-  }, [session?.user?.id]);
+    try {
+      const data = tables?.length && api.loadTables && dRef.current
+        ? await api.loadTables(user, tables, dRef.current, { includeHtml })
+        : await api.loadAll(user, { includeHtml });
+      if (seq === loadSeqRef.current && sessionRef.current?.user?.id === user.id) {
+        setD(data);
+        if (clearError) setError('');
+      }
+    } catch (e) {
+      if (seq === loadSeqRef.current) fail(e);
+    } finally {
+      inFlightRef.current = false;
+      if (seq === loadSeqRef.current) setLoading(false);
+      const nextJob = queuedRef.current;
+      if (nextJob && sessionRef.current?.user) {
+        queuedRef.current = null;
+        loadData(nextJob);
+      }
+    }
+  }, [api, fail]);
 
   useEffect(() => { syncClockWithOrigin(); }, []);
   useEffect(() => {
-    if (!api) { setLoading(false); setAuthChecked(true); return; }
-    api.auth.getSession().then(s => { setSession(s); setAuthChecked(true); if (!s) setLoading(false); });
-    return api.auth.onChange(next => { setSession(next); setAuthChecked(true); if (!next) { setD(null); setLoading(false); setPage('overview'); } });
-  }, []);
-  useEffect(() => { if (session?.user) loadData(); }, [session?.user?.id, loadData]);
-  // One score save emits several change events; coalesce in Supabase mode while keeping Demo mode near-instant.
-  // Also refresh on focus/visibility recovery (and gentle 15s Supabase poll) so dropped Realtime updates
-  // never leave a student's submit button stuck disabled after a round is extended.
+    if (!api) {
+      if (!isDemoBuild) { setLoading(false); setAuthChecked(true); }
+      return;
+    }
+    let active = true;
+    api.auth.getSession().then(s => {
+      if (!active) return;
+      setSession(s);
+      setAuthChecked(true);
+      if (!s) setLoading(false);
+    });
+    const unsub = api.auth.onChange(next => {
+      loadSeqRef.current++;
+      queuedRef.current = null;
+      setSession(next);
+      setAuthChecked(true);
+      if (!next) { setD(null); setLoading(false); setPage('overview'); }
+    });
+    return () => { active = false; unsub?.(); };
+  }, [api]);
+  useEffect(() => { if (api && session?.user) loadData(); }, [api, session?.user?.id, loadData]);
+
+  // Warm up role-relevant lazy chunks on idle after initial data renders so navigation feels instant.
+  const loadedRole = d?.profile?.role;
   useEffect(() => {
-    if (!session) return;
+    if (!loadedRole || typeof window === 'undefined') return;
+    const warm = () => {
+      import('./pages/Rounds');
+      import('./pages/Leaderboard');
+      import('./components/modals');
+      if (loadedRole === 'host' || loadedRole === 'judge') {
+        import('./pages/Submissions');
+        import('./pages/Tracker');
+        import('./pages/ProjectorControl');
+      }
+    };
+    if (typeof window.requestIdleCallback === 'function') {
+      const id = window.requestIdleCallback(warm, { timeout: 1500 });
+      return () => window.cancelIdleCallback?.(id);
+    }
+    const id = window.setTimeout(warm, 300);
+    return () => window.clearTimeout(id);
+  }, [loadedRole]);
+
+  // Coalesce Realtime bursts into selective table refreshes with jitter to avoid 60-client thundering herds,
+  // and recover cleanly on focus/visibility/online/reconnect.
+  useEffect(() => {
+    if (!api || !session) return;
     let timer = null;
     let lastSyncAt = Date.now();
-    const delay = api?.mode === 'demo' ? 40 : 600;
-    const refresh = () => {
+    let rtSubscribed = api.mode === 'demo';
+    const dirtyTables = new Set();
+
+    const flushDirty = () => {
+      lastSyncAt = Date.now();
+      const tables = dirtyTables.size ? [...dirtyTables] : null;
+      dirtyTables.clear();
+      loadData({ clearError: false, tables });
+    };
+    const refreshFull = () => {
+      clearTimeout(timer);
+      dirtyTables.clear();
       lastSyncAt = Date.now();
       loadData({ clearError: false });
     };
-    const stop = api.subscribe(() => { clearTimeout(timer); timer = setTimeout(refresh, delay); });
+    const stop = api.subscribe(
+      payload => {
+        if (payload?.table) dirtyTables.add(payload.table);
+        const role = dRef.current?.profile?.role;
+        const delay = api.mode === 'demo' ? 40 : (role === 'student' ? 450 + Math.floor(Math.random() * 650) : 300);
+        clearTimeout(timer);
+        timer = setTimeout(flushDirty, delay);
+      },
+      status => {
+        const wasConnected = rtSubscribed;
+        rtSubscribed = status === 'SUBSCRIBED';
+        if (rtSubscribed && !wasConnected && Date.now() - lastSyncAt >= 2000) {
+          refreshFull();
+        }
+      }
+    );
     const onResume = () => {
-      if (document.visibilityState === 'visible' && Date.now() - lastSyncAt >= 3000) refresh();
+      if (document.visibilityState === 'visible' && Date.now() - lastSyncAt >= 3000) refreshFull();
+    };
+    const onOnline = () => {
+      if (Date.now() - lastSyncAt >= 1500) refreshFull();
     };
     window.addEventListener('focus', onResume);
+    window.addEventListener('online', onOnline);
     document.addEventListener('visibilitychange', onResume);
     const poll = api.mode === 'supabase'
       ? window.setInterval(() => {
-          if (document.visibilityState === 'visible' && Date.now() - lastSyncAt >= 12000) refresh();
+          const minGap = rtSubscribed ? 40000 : 12000;
+          if (document.visibilityState === 'visible' && Date.now() - lastSyncAt >= minGap) refreshFull();
         }, 15000)
       : null;
     return () => {
       clearTimeout(timer);
       if (poll) window.clearInterval(poll);
       window.removeEventListener('focus', onResume);
+      window.removeEventListener('online', onOnline);
       document.removeEventListener('visibilitychange', onResume);
       stop();
     };
-  }, [session?.user?.id, loadData]);
+  }, [api, session?.user?.id, loadData]);
 
   /** Host: re-run the AI judge for one submission now. */
   const autoScore = useCallback(async id => {
@@ -164,43 +292,57 @@ export default function App() {
     try { const r = await api.aiScore(id); if (r?.status === 'scored') say(`Scored by the AI judge${r.total != null ? `: ${r.total} points` : ''}.`); }
     catch (e) { setError(e.message); }
     finally { await loadData(); }
-  }, [loadData]);
+  }, [api, loadData, say]);
 
   // The host's open portal runs the AI judge: when a round closes, every unscored submission in it is
   // scored together in batches (a few AI requests per round — fits the free tier). Busy or failed
   // batches are retried on the next tick.
   const aiAttempts = useRef({});
   const aiRunning = useRef(false);
-  useEffect(() => {
-    if (!api || d?.profile?.role !== 'host' || !d?.settings?.ai_judging) return;
-    const tick = async () => {
-      const now = serverNow();
-      for (const r of d.rounds || []) {
-        if (isRoundAccepting(r, now)) aiAttempts.current[r.id] = 0;
-      }
-      if (aiRunning.current) return;
-      const stale = now - 180000;
-      const due = (d.rounds || []).filter(r => isRoundClosed(r, now) && (aiAttempts.current[r.id] || 0) < 8 && (d.submissions || []).some(s =>
-        s.round_id === r.id && s.status !== 'Rejected' && (s.ai_status === 'pending' || s.ai_status === 'failed' || (s.ai_status === 'scoring' && new Date(s.updated_at || s.created_at).getTime() < stale))));
-      if (!due.length) return;
-      aiRunning.current = true;
-      try {
-        for (const r of due) {
-          for (let batch = 0; batch < 4; batch++) {
-            aiAttempts.current[r.id] = (aiAttempts.current[r.id] || 0) + 1;
-            let res;
-            try { res = await api.aiScoreRound(r.id); } catch { break; /* retried next tick */ }
-            if (res?.scored) say(`AI judge scored ${res.scored} submission${res.scored === 1 ? '' : 's'} in Round ${r.id}.`);
-            if (!res?.remaining) { aiAttempts.current[r.id] = 0; break; }
-            await new Promise(ok => setTimeout(ok, 4000));
-          }
+  const aiTickRef = useRef(null);
+  const runAiTick = useCallback(async () => {
+    const cur = dRef.current;
+    if (!api || cur?.profile?.role !== 'host' || !cur?.settings?.ai_judging) return;
+    const now = serverNow();
+    for (const r of cur.rounds || []) {
+      if (isRoundAccepting(r, now)) aiAttempts.current[r.id] = 0;
+    }
+    if (aiRunning.current) return;
+    const stale = now - 180000;
+    const due = (cur.rounds || []).filter(r => isRoundClosed(r, now) && (aiAttempts.current[r.id] || 0) < 8 && (cur.submissions || []).some(s =>
+      s.round_id === r.id && s.status !== 'Rejected' && (s.ai_status === 'pending' || s.ai_status === 'failed' || (s.ai_status === 'scoring' && new Date(s.updated_at || s.created_at).getTime() < stale))));
+    if (!due.length) return;
+    aiRunning.current = true;
+    try {
+      for (const r of due) {
+        for (let batch = 0; batch < 4; batch++) {
+          if (!dRef.current?.settings?.ai_judging) break;
+          aiAttempts.current[r.id] = (aiAttempts.current[r.id] || 0) + 1;
+          let res;
+          try { res = await api.aiScoreRound(r.id); } catch { break; /* retried next tick */ }
+          if (res?.scored) say(`AI judge scored ${res.scored} submission${res.scored === 1 ? '' : 's'} in Round ${r.id}.`);
+          if (!res?.remaining) { aiAttempts.current[r.id] = 0; break; }
+          await new Promise(ok => setTimeout(ok, 4000));
         }
-      } finally { aiRunning.current = false; loadData({ clearError: false }); }
-    };
-    const timer = setInterval(tick, 20000);
-    tick();
+      }
+    } finally { aiRunning.current = false; loadData({ clearError: false }); }
+  }, [api, loadData, say]);
+  aiTickRef.current = runAiTick;
+
+  const isHostAiOn = Boolean(api && d?.profile?.role === 'host' && d?.settings?.ai_judging);
+  useEffect(() => {
+    if (!isHostAiOn) return;
+    const timer = setInterval(() => { aiTickRef.current?.(); }, 20000);
+    aiTickRef.current?.();
     return () => clearInterval(timer);
-  }, [d, loadData]);
+  }, [isHostAiOn]);
+
+  // Trigger promptly when a round closes or a submission enters pending/failed without resetting the 20s interval.
+  const closedRoundSignature = (d?.rounds || []).map(r => `${r.id}:${r.status}:${r.closes_at || ''}`).join('|');
+  const pendingSubsCount = (d?.submissions || []).filter(s => s.status !== 'Rejected' && (s.ai_status === 'pending' || s.ai_status === 'failed')).length;
+  useEffect(() => {
+    if (isHostAiOn && pendingSubsCount > 0) aiTickRef.current?.();
+  }, [isHostAiOn, closedRoundSignature, pendingSubsCount]);
 
   /** Run a write, show the database's message on failure, reload shared data on success. */
   const act = useCallback(async (fn, message) => {
@@ -208,7 +350,7 @@ export default function App() {
     try { const result = await fn(); if (message) say(message); await loadData(); notifyProjectorReload(); return result ?? true; }
     catch (e) { fail(e); return false; }
     finally { setSaving(false); }
-  }, [loadData]);
+  }, [fail, loadData, say]);
 
   useWakeLock(Boolean(session && d?.profile?.role === 'host'));
 
@@ -254,12 +396,12 @@ export default function App() {
       isFullyScored: s => scoresFor(s.id).length === roundFor(s.round_id)?.criteria.length,
       board: buildLeaderboard(data.teams, data.roundScores)
     };
-  }, [d, saving, act, session, autoScore, loadData, navigatePage]);
+  }, [d, api, saving, act, session, autoScore, loadData, navigatePage]);
 
-  async function signOut() { await api.auth.signOut(); setError(''); }
-  function resetDemo() { if (window.confirm('Reset all demo data in this browser?')) { api.reset(); api.auth.signOut(); } }
+  async function signOut() { await api?.auth.signOut(); setError(''); }
+  function resetDemo() { if (window.confirm('Reset all demo data in this browser?')) { api?.reset(); api?.auth.signOut(); } }
 
-  if (isProjectorRoute && d && ctx.isStaff) return <Projector ctx={ctx} />;
+  if (isProjectorRoute && d && ctx.isStaff) return <Suspense fallback={<div className="center-screen"><div className="spinner" /><p>Loading stage display…</p></div>}><Projector ctx={ctx} /></Suspense>;
 
   const rootBackdrop = (
     <TopographicLines
@@ -272,7 +414,10 @@ export default function App() {
     />
   );
 
-  if (!api) return <>{rootBackdrop}<SetupScreen /></>;
+  if (!api) {
+    if (isDemoBuild) return <>{rootBackdrop}<div className="center-screen"><div className="spinner" /><p>Loading demo workspace…</p></div></>;
+    return <>{rootBackdrop}<SetupScreen /></>;
+  }
   if (!authChecked) return <>{rootBackdrop}<div className="center-screen"><div className="spinner" /><p>Loading your event workspace…</p></div></>;
   if (!session) return <>{rootBackdrop}{api.mode === 'demo'
     ? <DemoPersonaScreen personas={api.personas()} pick={id => api.auth.signIn(id)} onReset={() => { api.reset(); say('Demo data reset.'); }} notice={notice} />
@@ -313,25 +458,29 @@ export default function App() {
       <main className="main">
         {error && <div className="alert error" role="alert"><b>Action failed:</b> {error}<button onClick={() => setError('')} aria-label="Dismiss"><X size={15} weight="duotone" /></button></div>}
         {notice && <div className="alert success" role="status"><CheckCircle size={17} weight="duotone" />{notice}</div>}
-        {currentPage === 'overview' && <Overview ctx={ctx} />}
-        {currentPage === 'tracker' && <Tracker ctx={ctx} />}
-        {currentPage === 'monitor' && isStaff && <MonitorPage ctx={ctx} />}
-        {currentPage === 'submissions' && <Submissions ctx={ctx} />}
-        {currentPage === 'leaderboard' && <Leaderboard ctx={ctx} />}
-        {currentPage === 'teams' && <TeamsPage ctx={ctx} />}
-        {currentPage === 'rounds' && <RoundsPage ctx={ctx} />}
-        {currentPage === 'platforms' && <PlatformsPage ctx={ctx} />}
-        {currentPage === 'projector-control' && isStaff && <ProjectorControl ctx={ctx} />}
-        {currentPage === 'settings' && <SettingsPage ctx={ctx} />}
-        {currentPage === 'forge' && <ForgePage ctx={ctx} />}
-        {currentPage === 'chatbot' && <ChatbotPage ctx={ctx} />}
+        <Suspense fallback={<div className="refresh-line"><ArrowsClockwise size={14} weight="duotone" /> Loading view…</div>}>
+          {currentPage === 'overview' && <Overview ctx={ctx} />}
+          {currentPage === 'tracker' && <Tracker ctx={ctx} />}
+          {currentPage === 'monitor' && isStaff && <MonitorPage ctx={ctx} />}
+          {currentPage === 'submissions' && <Submissions ctx={ctx} />}
+          {currentPage === 'leaderboard' && <Leaderboard ctx={ctx} />}
+          {currentPage === 'teams' && <TeamsPage ctx={ctx} />}
+          {currentPage === 'rounds' && <RoundsPage ctx={ctx} />}
+          {currentPage === 'platforms' && <PlatformsPage ctx={ctx} />}
+          {currentPage === 'projector-control' && isStaff && <ProjectorControl ctx={ctx} />}
+          {currentPage === 'settings' && <SettingsPage ctx={ctx} />}
+          {currentPage === 'forge' && <ForgePage ctx={ctx} />}
+          {currentPage === 'chatbot' && <ChatbotPage ctx={ctx} />}
+        </Suspense>
         {loading && <div className="refresh-line"><ArrowsClockwise size={14} weight="duotone" /> Refreshing shared data…</div>}
       </main>
     </div>
-    {modal?.type === 'submit' && <SubmissionModal ctx={ctx} {...modal} close={() => setModal(null)} />}
-    {modal?.type === 'review' && <ReviewModal key={`${modal.submissionId}:${(d?.submissions || []).find(s => s.id === modal.submissionId)?.ai_status}`} ctx={ctx} submissionId={modal.submissionId} close={() => setModal(null)} />}
-    {modal?.type === 'team' && <TeamModal ctx={ctx} close={() => setModal(null)} />}
-    {modal?.type === 'import' && <ImportModal ctx={ctx} close={() => setModal(null)} />}
+    <Suspense fallback={null}>
+      {modal?.type === 'submit' && <SubmissionModal ctx={ctx} {...modal} close={() => setModal(null)} />}
+      {modal?.type === 'review' && <ReviewModal key={modal.submissionId} ctx={ctx} submissionId={modal.submissionId} close={() => setModal(null)} />}
+      {modal?.type === 'team' && <TeamModal ctx={ctx} close={() => setModal(null)} />}
+      {modal?.type === 'import' && <ImportModal ctx={ctx} close={() => setModal(null)} />}
+    </Suspense>
     <footer className="footer">Prompt Wars · {ctx.demo ? 'demo workspace (not real data)' : 'shared event workspace'} <span>·</span> 4 rounds <span>·</span> {MAX_TOTAL} possible points</footer>
     <ImmersiveOverlay phase={immersivePhase} />
   </div>;

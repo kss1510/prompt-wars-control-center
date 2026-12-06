@@ -144,3 +144,9 @@ test('strict auto-checks flag platform mismatches, haiku errors, transcript gaps
   assert.equal(r4Fluff.find(f => f.label === 'Actionability & timeline').tone, 'warn');
   assert.equal(r4Fluff.find(f => f.label === 'Risks').tone, 'warn');
 });
+
+test('CSS checker handles escaped quotes inside string literals without false errors', () => {
+  const html = '<!DOCTYPE html><html><head><title>x</title><style>.a::before{content:"hello \\"world\\"";color:red;}</style></head><body><button onclick="go()">Go</button><script>function go(){}</script></body></html>';
+  const r = checkArtifact(html);
+  assert.equal(r.ok, true);
+});

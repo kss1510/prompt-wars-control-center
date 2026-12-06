@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { checkArtifact, previewDocument, MAX_ARTIFACT_CHARS } from '../lib/artifactCheck';
 import { CheckCircle, Info, Play, UploadSimple, Warning, WarningCircle } from '@phosphor-icons/react';
 
@@ -13,13 +13,25 @@ export function ArtifactWorkbench({value,onChange,readOnly,label='HTML file'}){
   const [checked,setChecked]=useState(readOnly?value:null);
   const [preview,setPreview]=useState(false);
   const [frameKey,setFrameKey]=useState(0);
-  const result=useMemo(()=>checked===null?null:checkArtifact(checked),[checked]);
+  const readerRef=useRef(null);
+  const effectiveChecked=readOnly?value:checked;
+  const result=useMemo(()=>effectiveChecked===null||effectiveChecked===undefined?null:checkArtifact(effectiveChecked),[effectiveChecked]);
+  const previewSource=readOnly?value:checked;
+  const previewSrcDoc=useMemo(()=>(preview&&previewSource?previewDocument(previewSource):''),[preview,previewSource]);
+  useEffect(()=>()=>{try{readerRef.current?.abort();}catch{}},[]);
   function load(e){
     const file=e.target.files?.[0]; e.target.value='';
     if(!file) return;
     if(file.size>MAX_ARTIFACT_CHARS*2){ setChecked(''); onChange?.(''); window.alert('That file is too large for the portal. Keep it under 300,000 characters.'); return; }
+    try{readerRef.current?.abort();}catch{}
     const reader=new FileReader();
-    reader.onload=()=>{onChange(String(reader.result));setChecked(String(reader.result));};
+    readerRef.current=reader;
+    reader.onload=()=>{
+      const text=String(reader.result||'');
+      if(text.length>MAX_ARTIFACT_CHARS){ window.alert(`That file is ${text.length.toLocaleString()} characters; the limit is ${MAX_ARTIFACT_CHARS.toLocaleString()}.`); }
+      onChange?.(text);
+      setChecked(text);
+    };
     reader.readAsText(file);
   }
   function run(){setChecked(value||'');setPreview(true);setFrameKey(k=>k+1);}
@@ -35,9 +47,9 @@ export function ArtifactWorkbench({value,onChange,readOnly,label='HTML file'}){
       {result.issues.length>0&&<ul>{result.issues.map((i,n)=>{const Icon=ICON[i.level];return <li key={n} className={i.level}><Icon size={14} weight="duotone"/><span>{i.line?<b>Line {i.line}: </b>:null}{i.message}</span></li>;})}</ul>}
     </div>}
     {readOnly&&!preview&&<button type="button" className="button small" onClick={()=>{setPreview(true);setFrameKey(k=>k+1);}}><Play size={14} weight="duotone"/> Run app preview</button>}
-    {preview&&(readOnly?value:checked)&&<div className="preview-wrap">
+    {previewSrcDoc&&<div className="preview-wrap">
       <div className="preview-bar"><span>Live preview (sandboxed{readOnly?'':' — saved data resets on reload'})</span><button type="button" className="text-button" onClick={()=>setFrameKey(k=>k+1)}>Reload</button></div>
-      <iframe key={frameKey} title="App preview" className="preview-frame" sandbox="allow-scripts allow-forms allow-modals" referrerPolicy="no-referrer" srcDoc={previewDocument(readOnly?value:checked)}/>
+      <iframe key={frameKey} title="App preview" className="preview-frame" sandbox="allow-scripts allow-forms allow-modals" referrerPolicy="no-referrer" srcDoc={previewSrcDoc}/>
     </div>}
   </div>;
 }

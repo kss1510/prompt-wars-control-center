@@ -1,37 +1,38 @@
-import React, { useMemo, useState } from 'react';
+import React, { Suspense, lazy, useEffect, useMemo, useRef, useState } from 'react';
 import { RosterEditor, rosterRows, rosterArrays } from './roster.jsx';
-import { ROUNDS } from '../data';
-import { canViewRubric, missingDeliverables, platformOptions, scoreError, isRoundAccepting, isRoundClosed, roundFor, parseRosterCsv, memberNamesError, teamRolesError, teamSizeLabel } from '../lib/rules';
-import { useSyncedNow } from '../lib/clock';
+import { ROUNDS, SUBMISSION_FIELDS } from '../data';
+import { canViewRubric, missingDeliverables, scoreError, isRoundAccepting, roundFor, parseRosterCsv, memberNamesError, teamRolesError, teamSizeLabel } from '../lib/rules';
+import { useDeadlineTick } from '../lib/clock';
 import { autoChecks } from '../lib/autoChecks';
 import { Field, Modal, RoundState, StatusBadge, fmtDate } from './ui';
-import { ArtifactWorkbench } from './ArtifactWorkbench';
-import { readForgeDraft } from '../pages/Forge';
+import { PlatformPicker } from './PlatformPicker';
+import { readForgeDraft } from '../lib/forgeDraft';
 import { ArrowsClockwise, ChatCircleDots, CheckCircle, Info, Laptop, Robot, Warning, WarningCircle } from '@phosphor-icons/react';
 
-/** Platform picker for one team-round. Shows used platforms disabled with the round they were used in. */
-export function PlatformPicker({ctx,teamId,roundId,compact}){
-  const {d,api,act,saving,isHost}=ctx;
-  const now=useSyncedNow(1000);
-  const round=ctx.roundRow(roundId);
-  const {options,current,message}=platformOptions(d.platforms,d.selections,teamId,roundId);
-  const active=d.submissions.some(s=>s.team_id===teamId&&s.round_id===roundId&&s.status!=='Rejected');
-  const locked=isRoundClosed(round, now)||active;
-  if(isHost&&teamId!==ctx.myTeamId) return <label className="field"><span>AI platform for Round {roundId} (host)</span>
-    <select aria-label={`AI platform for Round ${roundId}`} value={current??''} disabled={saving} onChange={e=>{
-      const reason=e.target.value&&window.prompt('Reason for setting this team’s AI platform (recorded in the audit log):','Declared by the team to the host');
-      if(reason) act(()=>api.hostSetPlatform(teamId,roundId,Number(e.target.value),reason),'AI platform recorded.');
-    }}><option value="">Not declared</option>{options.map(o=><option key={o.id} value={o.id} disabled={o.usedIn!==null}>{o.name}{o.usedIn!==null?` — used in Round ${o.usedIn}`:''}</option>)}</select></label>;
-  return <div className={`platform-picker ${compact?'compact':''}`}>
-    <label className="field"><span>AI platform for Round {roundId}</span>
-      <select aria-label={`AI platform for Round ${roundId}`} value={current??''} disabled={saving||locked} onChange={e=>e.target.value&&act(()=>api.selectPlatform(roundId,Number(e.target.value)),`AI platform saved for Round ${roundId}.`)}>
-        <option value="">{current?'':'Choose the AI platform you will use…'}</option>
-        {options.map(o=><option key={o.id} value={o.id} disabled={o.usedIn!==null||!o.is_active}>{o.name}{o.usedIn!==null?` — used in Round ${o.usedIn}`:''}{!o.is_active?' (no longer approved)':''}</option>)}
-      </select>
-    </label>
-    {locked&&current&&<small className="hint">{active?'Locked: your team has submitted this round. A host can correct it if needed.':'Locked: this round is closed.'}</small>}
-    {!locked&&message&&<small className="hint warn-text">{message}</small>}
-  </div>;
+const ArtifactWorkbench = lazy(() => import('./ArtifactWorkbench').then(m => ({ default: m.ArtifactWorkbench })));
+export { PlatformPicker };
+
+function submissionDraftKey(existing, teamId, roundId) {
+  if (existing?.id) return `pw-sub-edit-${existing.id}`;
+  return `pw-sub-draft-${teamId || 'none'}-${roundId}`;
+}
+function readSubDraft(key) {
+  try {
+    const raw = globalThis.localStorage?.getItem(key);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw);
+    return parsed && typeof parsed === 'object' ? parsed : null;
+  } catch { return null; }
+}
+function writeSubDraft(key, data) {
+  try {
+    const hasContent = SUBMISSION_FIELDS.some(k => typeof data?.[k] === 'string' && data[k].trim().length > 0);
+    if (hasContent) globalThis.localStorage?.setItem(key, JSON.stringify(data));
+    else globalThis.localStorage?.removeItem(key);
+  } catch { /* private window */ }
+}
+function clearSubDraft(key) {
+  try { globalThis.localStorage?.removeItem(key); } catch { /* ignore */ }
 }
 
 export function SubmissionModal({ctx,roundId:initialRound,teamId:initialTeam,submissionId,close}){
@@ -39,17 +40,61 @@ export function SubmissionModal({ctx,roundId:initialRound,teamId:initialTeam,sub
   const existing=d.submissions.find(s=>s.id===submissionId);
   const [roundId,setRoundId]=useState(existing?.round_id??initialRound??1);
   const [teamId,setTeamId]=useState(existing?.team_id??initialTeam??ctx.myTeamId??d.teams[0]?.id);
-  const [form,setForm]=useState(()=>existing?{...existing}:{title:''});
+  const draftKey=submissionDraftKey(existing,teamId,roundId);
+  const [restoredDraft,setRestoredDraft]=useState(false);
+  const [form,setForm]=useState(()=>{
+    const saved=readSubDraft(submissionDraftKey(existing,existing?.team_id??initialTeam??ctx.myTeamId??d.teams[0]?.id,existing?.round_id??initialRound??1));
+    if(saved) return existing?{...existing,...saved}:{title:'',...saved};
+    return existing?{...existing}:{title:''};
+  });
   const [problems,setProblems]=useState([]);
-  const now=useSyncedNow(1000);
-  const round=roundFor(roundId);
   const live=ctx.roundRow(roundId);
+  const now=useDeadlineTick(live?[live]:[]);
+  const round=roundFor(roundId);
   const showRubric=canViewRubric(live,isStaff,now);
   const declared=d.selections.find(s=>s.team_id===teamId&&s.round_id===roundId);
   const accepting=isHost||isRoundAccepting(live,now);
   const set=(k,v)=>setForm(f=>({...f,[k]:v}));
+  const formRef=useRef(form);
+  formRef.current=form;
+  const keyRef=useRef(draftKey);
+  keyRef.current=draftKey;
+  const skipFlushRef=useRef(false);
+
+  useEffect(()=>{
+    const saved=readSubDraft(draftKey);
+    if(saved){
+      setRestoredDraft(true);
+      setForm(existing?{...existing,...saved}:{title:'',...saved});
+    } else {
+      setRestoredDraft(false);
+    }
+  },[draftKey]);
+
+  useEffect(()=>{
+    skipFlushRef.current=false;
+    const id=window.setTimeout(()=>{
+      const payload=Object.fromEntries(SUBMISSION_FIELDS.map(k=>[k,form[k]||'']).filter(([,v])=>v));
+      writeSubDraft(draftKey,payload);
+    },250);
+    return ()=>window.clearTimeout(id);
+  },[form,draftKey]);
+
+  useEffect(()=>()=>{
+    if(skipFlushRef.current) return;
+    const payload=Object.fromEntries(SUBMISSION_FIELDS.map(k=>[k,formRef.current[k]||'']).filter(([,v])=>v));
+    writeSubDraft(keyRef.current,payload);
+  },[]);
+
+  function discardDraft(){
+    clearSubDraft(draftKey);
+    setRestoredDraft(false);
+    setForm(existing?{...existing}:{title:''});
+  }
+
   async function save(e){
     e.preventDefault();
+    if(saving) return;
     const issues=missingDeliverables(roundId,form);
     if(!declared) issues.unshift(`Select your team's AI platform for Round ${roundId} before submitting.`);
     setProblems(issues);
@@ -57,7 +102,11 @@ export function SubmissionModal({ctx,roundId:initialRound,teamId:initialTeam,sub
     const ok=existing
       ? await act(()=>api.updateSubmission(existing.id,form),'Submission updated.')
       : await act(()=>api.submit({...form,team_id:teamId,round_id:roundId}),'Submission sent for review.');
-    if(ok) close();
+    if(ok){
+      skipFlushRef.current=true;
+      clearSubDraft(draftKey);
+      close();
+    }
   }
   const chat=d.chatMessages.filter(m=>m.team_id===teamId);
   function useChat(){
@@ -67,8 +116,8 @@ export function SubmissionModal({ctx,roundId:initialRound,teamId:initialTeam,sub
   const task=ctx.briefFor(roundId);
   return <Modal title={existing?'Edit submission':'Submit team work'} close={close} wide><form onSubmit={save} noValidate>
     <div className="form-grid">
-      <Field label="Team"><select value={teamId??''} disabled={!isHost||Boolean(existing)} onChange={e=>setTeamId(Number(e.target.value))}>{(isHost?d.teams:d.teams.filter(t=>t.id===ctx.myTeamId)).map(t=><option key={t.id} value={t.id}>{t.name}</option>)}</select></Field>
-      <Field label="Round"><select value={roundId} disabled={Boolean(existing)} onChange={e=>{setRoundId(Number(e.target.value));setProblems([]);}}>{ROUNDS.map(r=><option key={r.id} value={r.id}>{r.id}. {r.name} — {r.max} pts</option>)}</select></Field>
+      <Field label="Team"><select value={teamId??''} disabled={!isHost||Boolean(existing)} onChange={e=>{const next=Number(e.target.value);setTeamId(next);if(!existing)setForm({title:''});}}>{(isHost?d.teams:d.teams.filter(t=>t.id===ctx.myTeamId)).map(t=><option key={t.id} value={t.id}>{t.name}</option>)}</select></Field>
+      <Field label="Round"><select value={roundId} disabled={Boolean(existing)} onChange={e=>{const next=Number(e.target.value);setRoundId(next);setProblems([]);if(!existing)setForm({title:''});}}>{ROUNDS.map(r=><option key={r.id} value={r.id}>{r.id}. {r.name} — {r.max} pts</option>)}</select></Field>
     </div>
     <div className="round-brief"><div className="round-brief-head"><b>{round.name}</b><RoundState round={live}/></div><p>{round.desc}</p>
       {round.responsible&&<p className="hint"><Warning size={13} weight="duotone"/> {round.responsible}</p>}
@@ -78,13 +127,14 @@ export function SubmissionModal({ctx,roundId:initialRound,teamId:initialTeam,sub
     </div>
     {task?.brief&&<div className="task-box"><div className="rubric-label">Your task</div><p>{task.brief}</p>{roundId===4&&task.update_text&&<div className="update-box"><b>Surprise update:</b> {task.update_text}</div>}</div>}
     {d.settings.ai_judging&&<p className="hint"><Robot size={13} weight="duotone"/> The AI judge scores every team together when the round closes. You can edit your submission until then.</p>}
+    {restoredDraft&&<div className="alert info" role="status"><span>Unsaved draft restored from this browser.</span><button type="button" className="text-button" onClick={discardDraft}>Discard draft</button></div>}
     {roundId===2&&chat.length>0&&<button type="button" className="button small" onClick={useChat}><ChatCircleDots size={14} weight="duotone"/> Use our chatbot conversation ({chat.filter(m=>m.role==='user').length} test{chat.filter(m=>m.role==='user').length===1?'':'s'})</button>}
     {!accepting&&<div className="alert error">This round is not open for submissions{live?.status==='upcoming'?' yet':''}.</div>}
     {teamId&&(existing?<p className="muted">AI platform: <b>{ctx.platformName(existing.platform_id)}</b> (declared by your team; recorded with this submission)</p>:<PlatformPicker ctx={ctx} teamId={teamId} roundId={roundId}/>)}
     <p className="hint">The platform is what your team declares it used. The portal records and enforces the declaration; it cannot detect which AI tool was actually used.</p>
     <Field label="Submission title"><input maxLength="100" value={form.title||''} onChange={e=>set('title',e.target.value)} placeholder="e.g. Pomodoro timer v1"/></Field>
     {round.fields.map(f=>f.html
-      ?<div key={f.key} className="field"><span>{f.label}</span>{!form[f.key]&&readForgeDraft()&&<button type="button" className="button small" onClick={()=>set(f.key,readForgeDraft())}>Use my draft from the HTML checker</button>}<ArtifactWorkbench value={form[f.key]||''} onChange={v=>set(f.key,v)} label="HTML file contents"/></div>
+      ?<div key={f.key} className="field"><span>{f.label}</span>{!form[f.key]&&readForgeDraft()&&<button type="button" className="button small" onClick={()=>set(f.key,readForgeDraft())}>Use my draft from the HTML checker</button>}<Suspense fallback={<div className="muted">Loading HTML checker…</div>}><ArtifactWorkbench value={form[f.key]||''} onChange={v=>set(f.key,v)} label="HTML file contents"/></Suspense></div>
       :<Field key={f.key} label={`${f.label}${f.required?' *':''}`}>{f.long?<textarea value={form[f.key]||''} onChange={e=>set(f.key,e.target.value)} placeholder={f.placeholder}/>:<input value={form[f.key]||''} onChange={e=>set(f.key,e.target.value)} placeholder={f.placeholder}/>}</Field>)}
     {problems.length>0&&<div className="alert error" role="alert"><div><b>Please fix before submitting:</b><ul>{problems.map(p=><li key={p}>{p}</li>)}</ul></div></div>}
     <div className="modal-actions"><button type="button" className="button" onClick={close}>Cancel</button><button disabled={saving||!accepting||!teamId} className="button primary">{saving?'Saving…':existing?'Save changes':'Submit for review'}</button></div>
@@ -100,9 +150,23 @@ export function ReviewModal({ctx,submissionId,close}){
   const teamFlags=s?(d.teamFlags||[]).filter(f=>f.team_id===s.team_id):[];
   const [points,setPoints]=useState(()=>round?round.criteria.map((_,i)=>current.find(x=>x.criterion_index===i)?.points??''):[]);
   const [feedback,setFeedback]=useState(current[0]?.feedback||'');
+  const [scoreDirty,setScoreDirty]=useState(false);
   const [scoreProblem,setScoreProblem]=useState('');
   const [reason,setReason]=useState('');
   const [fixPlatform,setFixPlatform]=useState('');
+  const scoresSignature=current.map(x=>`${x.criterion_index}:${x.points}:${x.feedback||''}`).join('|');
+  useEffect(()=>{
+    if(scoreDirty||!round) return;
+    setPoints(round.criteria.map((_,i)=>current.find(x=>x.criterion_index===i)?.points??''));
+    setFeedback(current[0]?.feedback||'');
+  },[submissionId,scoresSignature,scoreDirty]);
+  const r2Transcript=useMemo(()=>(s?.round_id===2?d.chatMessages.filter(m=>m.team_id===s.team_id):undefined),[d.chatMessages,s?.round_id,s?.team_id]);
+  const liveRound=s?ctx.roundRow(s.round_id):null;
+  const brief=s?ctx.briefFor(s.round_id):null;
+  const facts=useMemo(()=>{
+    if(!isStaff||!s) return [];
+    return autoChecks(s,d.submissions,liveRound,{platforms:d.platforms,brief,transcript:r2Transcript});
+  },[isStaff,s,d.submissions,liveRound,d.platforms,brief,r2Transcript]);
   if(!s) return <Modal title="Submission" close={close}><p>This submission is no longer available.</p></Modal>;
   const total=points.reduce((n,p)=>n+(Number(p)||0),0);
   const byAi=current.length>0&&current.every(x=>x.source==='ai');
@@ -111,16 +175,16 @@ export function ReviewModal({ctx,submissionId,close}){
     const problem=scoreError(s.round_id,points);
     setScoreProblem(problem||'');
     if(problem) return;
-    await act(()=>api.saveScores(s.id,points.map(Number),feedback),'Scores saved. Leaderboard updated.');
+    if(await act(()=>api.saveScores(s.id,points.map(Number),feedback),'Scores saved. Leaderboard updated.')) setScoreDirty(false);
   }
   return <Modal title={s.title} close={close} wide>
     <div className="review-meta"><span><b>{ctx.teamName(s.team_id)}</b></span><span>Round {s.round_id} · {round.name}</span><span>AI platform: <b>{ctx.platformName(s.platform_id)}</b> <small className="muted">(team-declared)</small></span><StatusBadge status={s.status}/><span className="muted">Submitted {fmtDate(s.created_at)}{isStaff?` by ${ctx.personName(s.submitted_by)}`:''}</span></div>
     {s.status==='Rejected'&&<div className="alert error">Rejected{s.rejection_reason?`: ${s.rejection_reason}`:''}. It does not count toward the leaderboard.</div>}
     <AiJudgePanel ctx={ctx} s={s} round={round} current={current} byAi={byAi}/>
     {isStaff&&teamFlags.length>0&&<div className="alert error" aria-label="Volunteer flags"><Warning size={16} weight="duotone"/><div><b>{teamFlags.length} volunteer {teamFlags.length===1?'flag':'flags'} on {ctx.teamName(s.team_id)}</b><ul>{teamFlags.map(f=><li key={f.id}><b>{f.round_id?`R${f.round_id}`:'General'}:</b> {f.reason} <small className="muted">({ctx.personName(f.flagged_by)})</small></li>)}</ul></div></div>}
-    {isStaff&&<AutoChecks facts={autoChecks(s,d.submissions,ctx.roundRow(s.round_id),{platforms:d.platforms,brief:ctx.briefFor(s.round_id),transcript:s.round_id===2?d.chatMessages.filter(m=>m.team_id===s.team_id):undefined})}/>}
+    {isStaff&&<AutoChecks facts={facts}/>}
     <div className="submission-preview">{round.fields.filter(f=>s[f.key]&&!f.html).map(f=><React.Fragment key={f.key}><h4>{f.label.replace(' (optional)','')}</h4>{(f.url||f.key==='evidence_url')?<p><a href={s[f.key]} target="_blank" rel="noreferrer noopener">{s[f.key]}</a></p>:<p>{s[f.key]}</p>}</React.Fragment>)}</div>
-    {round.id===3&&(s.artifact_html?<div className="panel-inset"><h4>Submitted app</h4><ArtifactWorkbench value={s.artifact_html} readOnly/></div>:<p className="muted">No HTML file attached — verify the app at the team’s laptop.</p>)}
+    {round.id===3&&(s.artifact_html?<div className="panel-inset"><h4>Submitted app</h4><Suspense fallback={<div className="muted">Loading HTML preview…</div>}><ArtifactWorkbench value={s.artifact_html} readOnly/></Suspense></div>:<p className="muted">No HTML file attached — verify the app at the team’s laptop.</p>)}
     {round.localDemo&&<div className={`alert ${s.demo_verified?'success':'info'}`}><Laptop size={16} weight="duotone"/><span><b>Local demo:</b> {s.demo_details||'—'} · file <code>{s.artifact_filename||'—'}</code>. {s.demo_verified?`Verified by a judge ${fmtDate(s.demo_verified_at)}.`:'Not yet verified by a judge at the team’s laptop.'}</span>
       {isStaff&&<label className="check"><input type="checkbox" checked={Boolean(s.demo_verified)} disabled={saving} onChange={e=>act(()=>api.setDemoVerified(s.id,e.target.checked),e.target.checked?'Local demo marked as verified.':'Demo verification removed.')}/> Local demo verified</label>}</div>}
     {isStaff&&s.status!=='Rejected'&&<form className="score-rubric-form" onSubmit={saveScores} noValidate>
@@ -131,11 +195,11 @@ export function ReviewModal({ctx,submissionId,close}){
       <div className="score-grid">{round.criteria.map((c,i)=><label key={c.name} className="score-criterion-card">
         <span className="score-criterion-title">{c.name}</span>
         <span className="score-criterion-input-row">
-          <input type="number" inputMode="numeric" min="0" max={c.max} step="1" value={points[i]} onChange={e=>setPoints(p=>p.map((x,j)=>j===i?e.target.value:x))} aria-label={`${c.name} (max ${c.max})`}/>
+          <input type="number" inputMode="numeric" min="0" max={c.max} step="1" value={points[i]} onChange={e=>{setScoreDirty(true);setPoints(p=>p.map((x,j)=>j===i?e.target.value:x));}} aria-label={`${c.name} (max ${c.max})`}/>
           <span className="score-criterion-max">/ {c.max} pts</span>
         </span>
       </label>)}</div>
-      <Field label="Judge feedback (optional)"><textarea rows="2" value={feedback} onChange={e=>setFeedback(e.target.value)} placeholder="Short feedback for the team…"/></Field>
+      <Field label="Judge feedback (optional)"><textarea rows="2" value={feedback} onChange={e=>{setScoreDirty(true);setFeedback(e.target.value);}} placeholder="Short feedback for the team…"/></Field>
       {scoreProblem&&<div className="alert error" role="alert">{scoreProblem}</div>}
       <div className="score-summary-bar">
         <div className="score-summary-total">
@@ -166,14 +230,14 @@ export function TeamModal({ctx,close}){
   const free=d.profiles.filter(p=>p.role==='student'&&!d.memberships.some(m=>m.user_id===p.id));
   const {names,roles}=rosterArrays(rows);
   const problem=memberNamesError(names,d.settings.team_max_size)||teamRolesError(names,roles,{required:false});
-  async function save(e){e.preventDefault();if(problem)return;if(await act(()=>api.createTeam(name,rep||null,names,roles.some(Boolean)?roles:[]),'Team created.'))close();}
+  async function save(e){e.preventDefault();if(!name.trim()||problem)return;if(await act(()=>api.createTeam(name,rep||null,names,roles.some(Boolean)?roles:[]),'Team created.'))close();}
   return <Modal title="Create team" close={close}><form onSubmit={save}>
     <Field label="Team name"><input required maxLength="60" value={name} onChange={e=>setName(e.target.value)} placeholder="e.g. Prompt Pioneers"/></Field>
     <Field label="Representative account (signs in and submits)" hint="Only this person needs to sign up. You can link it later, but it is required before finalizing teams."><select value={rep} onChange={e=>setRep(e.target.value)}><option value="">Link later…</option>{free.map(p=><option key={p.id} value={p.id}>{p.full_name||p.email}{p.full_name?` — ${p.email}`:''}</option>)}</select></Field>
     <RosterEditor rows={rows} onChange={setRows} firstLabel="Representative" optionalRoles hint={`${names.length}/${d.settings.team_max_size} members, including the representative. Roles are optional here.`}/>
     {problem&&<div className="alert error" role="alert">{problem}</div>}
     {!problem&&names.length>0&&names.length<d.settings.team_min_size&&<p className="hint warn-text">Teams need {teamSizeLabel(d.settings.team_min_size, d.settings.team_max_size)} before finalizing.</p>}
-    <div className="modal-actions"><button type="button" className="button" onClick={close}>Cancel</button><button disabled={saving||Boolean(problem)} className="button primary">{saving?'Creating…':'Create team'}</button></div>
+    <div className="modal-actions"><button type="button" className="button" onClick={close}>Cancel</button><button disabled={saving||!name.trim()||Boolean(problem)} className="button primary">{saving?'Creating…':'Create team'}</button></div>
   </form></Modal>;
 }
 

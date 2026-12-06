@@ -1,21 +1,30 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { ROUNDS } from '../data';
 import { toCsv, roundFor } from '../lib/rules';
 import { PageHead, Field, Empty, fmtDate, downloadFile } from '../components/ui';
 import { DownloadSimple, Eye, EyeSlash, FloppyDisk } from '@phosphor-icons/react';
 
 // datetime-local wants local "YYYY-MM-DDTHH:mm".
-const toLocalInput = v => { const d = new Date(v); return new Date(d - d.getTimezoneOffset() * 60000).toISOString().slice(0, 16); };
+const toLocalInput = v => {
+  if (!v) return '';
+  const d = new Date(v);
+  if (!Number.isFinite(d.getTime())) return '';
+  return new Date(d - d.getTimezoneOffset() * 60000).toISOString().slice(0, 16);
+};
 
 export function SettingsPage({ctx}){
   const {d,api,act,saving}=ctx;
   const s=d.settings;
   const [form,setForm]=useState({event_name:s.event_name,venue:s.venue,starts_at:toLocalInput(s.starts_at),ends_at:toLocalInput(s.ends_at),team_min_size:s.team_min_size,team_max_size:s.team_max_size,tie_break_rule:s.tie_break_rule||''});
+  const [dirty,setDirty]=useState(false);
   const [who,setWho]=useState('');
-  const set=(k,v)=>setForm(f=>({...f,[k]:v}));
-  function save(e){
+  useEffect(()=>{
+    if(!dirty) setForm({event_name:s.event_name,venue:s.venue,starts_at:toLocalInput(s.starts_at),ends_at:toLocalInput(s.ends_at),team_min_size:s.team_min_size,team_max_size:s.team_max_size,tie_break_rule:s.tie_break_rule||''});
+  },[dirty,s.event_name,s.venue,s.starts_at,s.ends_at,s.team_min_size,s.team_max_size,s.tie_break_rule]);
+  const set=(k,v)=>{setDirty(true);setForm(f=>({...f,[k]:v}));};
+  async function save(e){
     e.preventDefault();
-    act(()=>api.updateSettings({...form,starts_at:new Date(form.starts_at).toISOString(),ends_at:new Date(form.ends_at).toISOString(),team_min_size:Number(form.team_min_size),team_max_size:Number(form.team_max_size),tie_break_rule:form.tie_break_rule.trim()||null}),'Event settings saved.');
+    if(await act(()=>api.updateSettings({...form,starts_at:new Date(form.starts_at).toISOString(),ends_at:new Date(form.ends_at).toISOString(),team_min_size:Number(form.team_min_size),team_max_size:Number(form.team_max_size),tie_break_rule:form.tie_break_rule.trim()||null}),'Event settings saved.')) setDirty(false);
   }
   function backup(){
     const stamp=new Date().toISOString().replace(/[:.]/g,'-');

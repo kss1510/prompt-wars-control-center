@@ -1,7 +1,7 @@
 import React, { useMemo, useState } from 'react';
 import { ROUNDS } from '../data';
 import { isRoundAccepting } from '../lib/rules';
-import { useSyncedNow } from '../lib/clock';
+import { useDeadlineTick } from '../lib/clock';
 import { Empty, Field, Modal, PageHead, fmtDate } from '../components/ui';
 import { Flag, Trash } from '@phosphor-icons/react';
 
@@ -12,9 +12,15 @@ export function MonitorPage({ ctx }) {
   const [onlyFlagged, setOnlyFlagged] = useState(false);
   const [selectedTeamId, setSelectedTeamId] = useState(null);
 
-  const now = useSyncedNow(1000);
+  const now = useDeadlineTick(d.rounds);
   const openRound = useMemo(() => (d.rounds || []).find(r => isRoundAccepting(r, now)), [d.rounds, now]);
   const flags = d.teamFlags || [];
+  const selectionByTeam = useMemo(() => {
+    const map = new Map();
+    if (!openRound) return map;
+    for (const s of d.selections) if (s.round_id === openRound.id) map.set(s.team_id, s);
+    return map;
+  }, [d.selections, openRound]);
 
   const counts = useMemo(() => {
     const map = new Map();
@@ -72,9 +78,7 @@ export function MonitorPage({ ctx }) {
             <tbody>
               {visibleTeams.map(team => {
                 const count = counts.get(team.id) || 0;
-                const sel = openRound
-                  ? d.selections.find(s => s.team_id === team.id && s.round_id === openRound.id)
-                  : null;
+                const sel = openRound ? selectionByTeam.get(team.id) || null : null;
                 return (
                   <tr
                     key={team.id}

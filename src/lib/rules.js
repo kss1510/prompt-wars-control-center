@@ -229,8 +229,11 @@ function tieBreak(a, b) {
 
 /** Event window vs. challenge time (all minutes). */
 export function eventTiming(settings, rounds) {
-  const windowMinutes = Math.round((new Date(settings.ends_at) - new Date(settings.starts_at)) / 60000);
-  const challengeMinutes = rounds.reduce((n, r) => n + Number(r.duration_minutes ?? r.minutes ?? 0), 0);
+  const startMs = settings?.starts_at ? new Date(settings.starts_at).getTime() : NaN;
+  const endMs = settings?.ends_at ? new Date(settings.ends_at).getTime() : NaN;
+  const rawWindow = Number.isFinite(startMs) && Number.isFinite(endMs) ? Math.round((endMs - startMs) / 60000) : 0;
+  const windowMinutes = Number.isFinite(rawWindow) ? rawWindow : 0;
+  const challengeMinutes = (rounds || []).reduce((n, r) => n + Number(r.duration_minutes ?? r.minutes ?? 0), 0);
   return { windowMinutes, challengeMinutes, bufferMinutes: windowMinutes - challengeMinutes };
 }
 

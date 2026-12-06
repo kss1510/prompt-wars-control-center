@@ -48,9 +48,9 @@ function TeamCard({ctx,team,free}){
   const ok=names.length>=min&&names.length<=max&&Boolean(rep);
   return <article className="team-card" data-testid={`team-${team.name}`}>
     <div className="team-card-head"><span className={`tag ${ok?'':'warn'}`}>{names.length}/{max} members</span>
-      {renaming?<form className="inline-form" onSubmit={async e=>{e.preventDefault();if(await act(()=>api.renameTeam(team.id,name),'Team renamed.'))setRenaming(false);}}><input aria-label="Team name" value={name} maxLength="60" onChange={e=>setName(e.target.value)}/><button className="button small">Save</button></form>
+      {renaming?<form className="inline-form" onSubmit={async e=>{e.preventDefault();if(!name.trim())return;if(await act(()=>api.renameTeam(team.id,name),'Team renamed.'))setRenaming(false);}}><input aria-label="Team name" value={name} maxLength="60" onChange={e=>setName(e.target.value)}/><button className="button small" disabled={saving||!name.trim()}>Save</button></form>
         :<b>{team.name}</b>}
-      <span className="card-actions"><button className="icon-button" title="Rename team" aria-label={`Rename ${team.name}`} onClick={()=>setRenaming(!renaming)}><PencilSimple size={14} weight="duotone"/></button>
+      <span className="card-actions"><button className="icon-button" title="Rename team" aria-label={`Rename ${team.name}`} onClick={()=>{setName(team.name);setRenaming(!renaming);}}><PencilSimple size={14} weight="duotone"/></button>
         <button className="icon-button" title="Delete team" aria-label={`Delete ${team.name}`} disabled={locked||saving} onClick={()=>window.confirm(`Delete ${team.name}? Only teams without submissions can be deleted.`)&&act(()=>api.deleteTeam(team.id),'Team deleted.')}><Trash size={14} weight="duotone"/></button></span></div>
     <p className="muted">{d.submissions.filter(s=>s.team_id===team.id&&s.status!=='Rejected').length} submissions{names.length<min||names.length>max?` · needs ${teamSizeLabel(min,max)}`:''}</p>
 

@@ -20,11 +20,13 @@ export function useWakeLock(enabled) {
     let sentinel = null;
 
     const handleRelease = () => {
+      sentinel = null;
       if (!released) setActive(false);
     };
 
     const acquire = async () => {
       if (released) return;
+      if (sentinel && !sentinel.released) return;
       if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
       try {
         const next = await navigator.wakeLock.request('screen');

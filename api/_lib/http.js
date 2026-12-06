@@ -14,7 +14,13 @@ export function jsonHandler(run) {
       const store = createStore(env);
       const token = String(req.headers.authorization || '').replace(/^Bearer\s+/i, '');
       const caller = await store.getCaller(token);
-      const body = typeof req.body === 'string' ? JSON.parse(req.body || '{}') : (req.body || {});
+      let body = {};
+      if (typeof req.body === 'string') {
+        try { body = JSON.parse(req.body || '{}'); }
+        catch { throw new ApiError(400, 'Invalid JSON request body.'); }
+      } else if (req.body && typeof req.body === 'object') {
+        body = req.body;
+      }
       const gemini = opts => callGemini({ apiKey: env.GEMINI_API_KEY, ...opts });
       const result = await run({
         store, gemini, caller, body,

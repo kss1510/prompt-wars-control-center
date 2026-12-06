@@ -1,15 +1,15 @@
 import React, { useEffect, useState } from 'react';
 import { ROUNDS } from '../data';
 import { canViewRubric, eventTiming } from '../lib/rules';
-import { serverNow, useSyncedNow } from '../lib/clock';
+import { serverNow, useDeadlineTick } from '../lib/clock';
 import { missingTeamsForRound, ROUND_4_DRAFT_KEY } from '../lib/projectorState';
 import { PageHead, RoundState, Field, fmtTime } from '../components/ui';
 import { ArrowCounterClockwise, ChatCircleDots, Clock, FloppyDisk, Laptop, Megaphone, Play, Plus, ShieldCheck, Stop } from '@phosphor-icons/react';
 
 export function RoundsPage({ctx}){
   const {d,isHost,isStaff}=ctx;
-  const now=useSyncedNow(1000);
   const live=d.rounds.length?d.rounds:ROUNDS;
+  const now=useDeadlineTick(live);
   const t=eventTiming(d.settings,live);
   return <><PageHead eyebrow="Event design · Scoring" title="Rounds & scoring" desc={isStaff?'Official challenge descriptions, deliverables, AI platform rule and judge rubrics.':'Official challenge descriptions, deliverables and AI platform rule. Rubrics unlock after each round ends.'}/>
     <div className="rounds-summary-grid" aria-label="Event timing and AI platform rules">
@@ -85,7 +85,7 @@ export function RoundsPage({ctx}){
 
 function RoundControls({ctx,round}){
   const {d,api,act,saving}=ctx;
-  const now=useSyncedNow(1000);
+  const now=useDeadlineTick(round?[round]:[]);
   const [minutes,setMinutes]=useState(round?.duration_minutes||15);
   useEffect(()=>{if(round?.duration_minutes) setMinutes(round.duration_minutes);},[round?.id,round?.duration_minutes]);
   if(!round) return null;
@@ -136,6 +136,14 @@ function TaskEditor({ctx,roundId}){
   const [note,setNote]=useState(notes?.notes||'');
   const [update,setUpdate]=useState(initialR4.text);
   const [draftSaved,setDraftSaved]=useState(initialR4.hasDraft);
+  const [dirty,setDirty]=useState({task:false,note:false});
+  useEffect(()=>{if(!dirty.task) setTask(brief?.brief||'');},[brief?.brief,dirty.task]);
+  useEffect(()=>{if(!dirty.note) setNote(notes?.notes||'');},[notes?.notes,dirty.note]);
+  useEffect(()=>{
+    if(roundId!==4) return;
+    const next=readR4Draft(brief);
+    if(brief?.update_released_at&&brief?.update_text){ setUpdate(next.text); setDraftSaved(false); }
+  },[roundId,brief?.update_released_at,brief?.update_text]);
   function changeUpdate(val){
     setUpdate(val);
     try {
@@ -152,9 +160,9 @@ function TaskEditor({ctx,roundId}){
     }
   }
   return <details className="host-tools task-editor"><summary>Task &amp; AI judge notes (host)</summary>
-    <Field label="Task shown to teams when the round opens"><textarea rows="4" maxLength="8000" value={task} onChange={e=>setTask(e.target.value)} aria-label={`Round ${roundId} task`}/></Field>
-    <Field label="Private notes for the AI judge (never shown to teams)" hint="Target answer, required features, what full marks look like."><textarea rows="3" maxLength="8000" value={note} onChange={e=>setNote(e.target.value)} aria-label={`Round ${roundId} judge notes`}/></Field>
-    <div className="modal-actions"><button type="button" className="button small primary" disabled={saving} onClick={()=>act(async()=>{await api.updateBrief(roundId,{brief:task});await api.updateJudgeNotes(roundId,note);},`Round ${roundId} task saved.`)}><FloppyDisk size={14} weight="duotone"/> Save task &amp; notes</button></div>
+    <Field label="Task shown to teams when the round opens"><textarea rows="4" maxLength="8000" value={task} onChange={e=>{setDirty(x=>({...x,task:true}));setTask(e.target.value);}} aria-label={`Round ${roundId} task`}/></Field>
+    <Field label="Private notes for the AI judge (never shown to teams)" hint="Target answer, required features, what full marks look like."><textarea rows="3" maxLength="8000" value={note} onChange={e=>{setDirty(x=>({...x,note:true}));setNote(e.target.value);}} aria-label={`Round ${roundId} judge notes`}/></Field>
+    <div className="modal-actions"><button type="button" className="button small primary" disabled={saving} onClick={async()=>{if(await act(async()=>{await api.updateBrief(roundId,{brief:task});await api.updateJudgeNotes(roundId,note);},`Round ${roundId} task saved.`)) setDirty({task:false,note:false});}}><FloppyDisk size={14} weight="duotone"/> Save task &amp; notes</button></div>
     {roundId===4&&<><Field label="Surprise update (shown to teams the moment you release it)" hint="Auto-saves locally as you type so you can fire it with one click."><textarea rows="2" maxLength="4000" value={update} onChange={e=>changeUpdate(e.target.value)} aria-label="Round 4 surprise update"/></Field>
       <div className="modal-actions">{draftSaved&&<span className="draft-indicator">Draft saved locally</span>}{brief?.update_released_at&&<span className="muted">Released at {fmtTime(brief.update_released_at)}</span>}
         <button type="button" className="button small" disabled={saving||!update.trim()} onClick={releaseUpdate}><Megaphone size={14} weight="duotone"/> Release update now</button></div></>}
@@ -166,14 +174,20 @@ function ChatbotEditor({ctx}){
   const {d,api,act,saving}=ctx;
   const cfg=d.chatConfig||{};
   const [form,setForm]=useState({bot_name:cfg.bot_name||'',persona:cfg.persona||'',rules:cfg.rules||'',max_messages_per_team:cfg.max_messages_per_team||30});
-  const set=(k,v)=>setForm(f=>({...f,[k]:v}));
+  const [dirty,setDirty]=useState(false);
+  useEffect(()=>{
+    if(!dirty&&d.chatConfig){
+      setForm({bot_name:cfg.bot_name||'',persona:cfg.persona||'',rules:cfg.rules||'',max_messages_per_team:cfg.max_messages_per_team||30});
+    }
+  },[dirty,cfg.bot_name,cfg.persona,cfg.rules,cfg.max_messages_per_team,d.chatConfig]);
+  const set=(k,v)=>{setDirty(true);setForm(f=>({...f,[k]:v}));};
   return <details className="host-tools task-editor"><summary><ChatCircleDots size={14} weight="duotone"/> Round 2 chatbot (host)</summary>
     <div className="form-grid"><Field label="Chatbot name"><input maxLength="60" value={form.bot_name} onChange={e=>set('bot_name',e.target.value)}/></Field>
       <Field label="Messages per team"><input type="number" min="1" max="200" value={form.max_messages_per_team} onChange={e=>set('max_messages_per_team',e.target.value)}/></Field></div>
     <Field label="Persona"><textarea rows="2" maxLength="2000" value={form.persona} onChange={e=>set('persona',e.target.value)}/></Field>
     <Field label="Rules teams will test (shown to teams in Round 2)"><textarea rows="5" maxLength="4000" value={form.rules} onChange={e=>set('rules',e.target.value)}/></Field>
     <div className="modal-actions"><button type="button" className="text-button" onClick={()=>ctx.setPage('chatbot')}>Preview the chatbot</button>
-      <button type="button" className="button small primary" disabled={saving} onClick={()=>act(()=>api.updateChatConfig({...form,max_messages_per_team:Number(form.max_messages_per_team)}),'Chatbot saved.')}><FloppyDisk size={14} weight="duotone"/> Save chatbot</button></div>
+      <button type="button" className="button small primary" disabled={saving} onClick={async()=>{if(await act(()=>api.updateChatConfig({...form,max_messages_per_team:Number(form.max_messages_per_team)}),'Chatbot saved.')) setDirty(false);}}><FloppyDisk size={14} weight="duotone"/> Save chatbot</button></div>
   </details>;
 }
 

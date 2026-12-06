@@ -65,8 +65,17 @@ export function createDemoApi(storage = globalThis.localStorage) {
   let session = readSession();
   let demoChannel = null;
   if (typeof globalThis.BroadcastChannel === 'function') {
-    try { demoChannel = new globalThis.BroadcastChannel(DEMO_SYNC_CHANNEL); } catch { /* ignore */ }
+    try {
+      demoChannel = new globalThis.BroadcastChannel(DEMO_SYNC_CHANNEL);
+      demoChannel?.unref?.();
+    } catch { /* ignore */ }
   }
+  const syncDb = () => {
+    try {
+      const raw = storage?.getItem?.(KEY);
+      if (raw) db = JSON.parse(raw);
+    } catch { /* ignore */ }
+  };
   const save = () => {
     try { storage?.setItem(KEY, JSON.stringify(db)); } catch { /* private window */ }
     try { demoChannel?.postMessage({ type: 'DEMO_DATA_CHANGED', at: Date.now() }); } catch { /* ignore */ }
@@ -99,6 +108,10 @@ export function createDemoApi(storage = globalThis.localStorage) {
 
   return {
     mode: 'demo',
+    close() {
+      try { demoChannel?.close?.(); } catch { /* ignore */ }
+      demoChannel = null;
+    },
     personas: () => db.profiles,
     reset() {
       db = seed();
@@ -163,6 +176,7 @@ export function createDemoApi(storage = globalThis.localStorage) {
     },
 
     async selectPlatform(roundId, platformId) {
+      syncDb();
       const teamId = teamOf(me()?.id);
       const error = platformChoiceError({ platforms: db.platforms, selections: db.selections, submissions: db.submissions,
         teamId, roundId, platformId, roundOpenOrUpcoming: !isRoundClosed(round(roundId)) });
@@ -176,9 +190,11 @@ export function createDemoApi(storage = globalThis.localStorage) {
       save();
     },
     async hostSetPlatform(teamId, roundId, platformId, reason) {
+      syncDb();
       need(isHost(), 'Only a host can correct AI platform declarations.');
       need(reason && reason.trim().length >= 3, 'Give a short reason for the correction (it is recorded in the audit log).');
       const existing = db.selections.find(s => s.team_id === teamId && s.round_id === roundId);
+      const before = existing ? { ...existing } : null;
       if (!platformId) {
         need(!db.submissions.some(s => s.team_id === teamId && s.round_id === roundId), 'This round has submissions linked to its platform. Choose a replacement platform instead of clearing it.');
         db.selections = db.selections.filter(s => s !== existing);
@@ -189,11 +205,12 @@ export function createDemoApi(storage = globalThis.localStorage) {
         else db.selections.push({ team_id: teamId, round_id: roundId, platform_id: platformId, selected_by: me().id, updated_at: now() });
         db.submissions.filter(s => s.team_id === teamId && s.round_id === roundId).forEach(s => { s.platform_id = platformId; });
       }
-      audit('team_round_platforms', 'UPDATE', existing, { team_id: teamId, round_id: roundId, platform_id: platformId }, reason.trim());
+      audit('team_round_platforms', 'UPDATE', before, { team_id: teamId, round_id: roundId, platform_id: platformId }, reason.trim());
       save();
     },
 
     async submit(fields) {
+      syncDb();
       const teamId = Number(fields.team_id);
       const roundId = Number(fields.round_id);
       need(isHost() || teamOf(me()?.id) === teamId, 'You do not have permission to do that.');
@@ -243,8 +260,10 @@ export function createDemoApi(storage = globalThis.localStorage) {
       save();
     },
     async setDemoVerified(id, value) {
+      syncDb();
       need(isStaff(), 'Only judges and hosts can verify a local demo.');
       const s = db.submissions.find(x => x.id === id);
+      need(s, 'Submission not found.');
       Object.assign(s, { demo_verified: value, demo_verified_by: value ? me().id : null, demo_verified_at: value ? now() : null });
       save();
     },
@@ -288,14 +307,19 @@ export function createDemoApi(storage = globalThis.localStorage) {
       return { id: team.id };
     },
     async renameTeam(id, name) {
+      syncDb();
       need(isHost(), 'Only a host can manage teams.');
-      need(!db.teams.some(t => t.id !== id && t.name.toLowerCase() === name.trim().toLowerCase()), 'A team with that name already exists.');
+      const trimmed = String(name || '').trim();
+      need(trimmed.length >= 1 && trimmed.length <= 60, 'Team names must be 1–60 characters.');
+      need(!db.teams.some(t => t.id !== id && t.name.toLowerCase() === trimmed.toLowerCase()), 'A team with that name already exists.');
       const t = db.teams.find(x => x.id === id);
-      audit('teams', 'UPDATE', { ...t }, { ...t, name: name.trim() });
-      t.name = name.trim();
+      need(t, 'Team not found.');
+      audit('teams', 'UPDATE', { ...t }, { ...t, name: trimmed });
+      t.name = trimmed;
       save();
     },
     async setMemberNames(id, memberNames, memberRoles = []) {
+      syncDb();
       need(isHost(), 'Only a host can manage teams.');
       need(!db.settings.teams_locked, 'Teams are finalized. Unlock teams before changing members.');
       const names = normalizeNames(memberNames);
@@ -303,6 +327,7 @@ export function createDemoApi(storage = globalThis.localStorage) {
       const problem = memberNamesError(names, db.settings.team_max_size) || teamRolesError(names, roles, { required: false });
       need(!problem, problem);
       const t = db.teams.find(x => x.id === id);
+      need(t, 'Team not found.');
       audit('teams', 'UPDATE', { ...t }, { ...t, member_names: names, member_roles: roles });
       Object.assign(t, { member_names: names, member_roles: roles });
       save();
@@ -435,8 +460,10 @@ export function createDemoApi(storage = globalThis.localStorage) {
     },
 
     async updateRound(id, status, minutes = null) {
+      syncDb();
       need(isHost(), 'Only a host can open or close rounds.');
       const r = round(id);
+      need(r, 'Unknown round.');
       const before = { ...r };
       if (status === 'open') Object.assign(r, { status, opens_at: r.status === 'open' ? r.opens_at : now(), closes_at: new Date(Date.now() + (minutes || r.duration_minutes) * 60000).toISOString() });
       else if (status === 'closed') Object.assign(r, { status, closes_at: !r.closes_at || new Date(r.closes_at) > new Date() ? now() : r.closes_at });
@@ -528,8 +555,10 @@ export function createDemoApi(storage = globalThis.localStorage) {
       return { status: 'scored', total: result.points.reduce((a, b) => a + b, 0), ...result };
     },
     async requeueAi(submissionId) {
+      syncDb();
       need(isHost(), 'Only a host can re-run the AI judge.');
       const s = db.submissions.find(x => x.id === submissionId);
+      need(s, 'Submission not found.');
       db.scores = db.scores.filter(x => !(x.submission_id === submissionId && x.source === 'ai'));
       if (s.status === 'Scored') s.status = 'Under review';
       Object.assign(s, { ai_status: 'pending', ai_error: null });
@@ -537,6 +566,7 @@ export function createDemoApi(storage = globalThis.localStorage) {
     },
     /** Simulated Round 2 chatbot (demo only). */
     async guardrailChat(message) {
+      syncDb();
       const text = String(message ?? '').trim();
       need(text, 'Type a message first.');
       need(text.length <= 1000, 'Keep each message under 1000 characters.');
@@ -555,10 +585,12 @@ export function createDemoApi(storage = globalThis.localStorage) {
       return { reply, remaining: cfg.max_messages_per_team - used - 1, preview: false };
     },
     async setRole(userId, newRole) {
+      syncDb();
       need(isHost(), 'Only a host can change roles.');
       need(userId !== me().id, 'You cannot change your own role.');
       need(newRole === 'student' || !teamOf(userId), 'Remove this person from their team before making them a judge or host.');
       const p = db.profiles.find(x => x.id === userId);
+      need(p, 'Unknown account.');
       audit('profiles', 'UPDATE', { ...p }, { ...p, role: newRole });
       p.role = newRole;
       save();

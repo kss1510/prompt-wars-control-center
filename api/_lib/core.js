@@ -56,6 +56,7 @@ export async function callWithFallback(gemini, models, opts, { deadline = Date.n
 export async function scoreRound({ store, gemini, caller, roundId, models, batchSize = BATCH_SIZE }) {
   if (!caller) throw new ApiError(401, 'Sign in first.');
   if (caller.role !== 'host') throw new ApiError(403, 'Only a host can run the AI judge for a round.');
+  if (!Number.isInteger(roundId) || roundId < 1) throw new ApiError(400, 'Invalid roundId.');
   const settings = await store.getSettings();
   if (!settings?.ai_judging) throw new ApiError(409, 'AI judging is switched off by the host.');
   const round = await store.getRound(roundId);
@@ -81,12 +82,15 @@ export async function scoreRound({ store, gemini, caller, roundId, models, batch
     }, { deadline: started + JUDGE_BUDGET_MS, perModelMs: 25_000 });
     const results = parseRoundOutput(text, roundId, batch.map(entryLabel));
     let scored = 0;
-    for (const s of batch) {
+    await Promise.all(batch.map(async s => {
       const r = results.get(entryLabel(s));
-      if (!r) { await store.markSubmission(s.id, 'failed', 'The AI judge skipped this entry; it will be retried.'); continue; }
+      if (!r) {
+        await store.markSubmission(s.id, 'failed', 'The AI judge skipped this entry; it will be retried.');
+        return;
+      }
       await store.recordScores(s.id, r.points, r.reasons, model, r.flagged);
       scored++;
-    }
+    }));
     return { scored, remaining: pending.length - scored, model };
   } catch (error) {
     await Promise.all(batch.map(s => store.markSubmission(s.id, 'failed', error.message).catch(() => {})));
@@ -99,6 +103,7 @@ export async function scoreRound({ store, gemini, caller, roundId, models, batch
 export async function scoreSubmission({ store, gemini, caller, submissionId, models }) {
   if (!caller) throw new ApiError(401, 'Sign in first.');
   if (caller.role !== 'host') throw new ApiError(403, 'Only a host can re-run the AI judge.');
+  if (!Number.isInteger(submissionId) || submissionId < 1) throw new ApiError(400, 'Invalid submissionId.');
   const sub = await store.getSubmission(submissionId);
   if (!sub) throw new ApiError(404, 'Submission not found.');
   const settings = await store.getSettings();

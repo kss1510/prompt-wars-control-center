@@ -231,7 +231,31 @@ test('server clock calibration corrects skewed browser clocks while ignoring min
     calibrateClock(Date.now() - 120_000);
     const diff = serverNow() - Date.now();
     assert.ok(diff <= -118_000 && diff >= -122_000, `expected ~-120s offset, got ${diff}ms`);
+    // One-way Realtime commit_timestamp lag (e.g. 2.5s late) is ignored when ignoreNegativeUnderMs is set.
+    resetClockOffset();
+    calibrateClock(Date.now() - 2500, { minThresholdMs: 5000, ignoreNegativeUnderMs: 8000 });
+    assert.equal(getClockOffsetMs(), 0);
   } finally {
     resetClockOffset();
   }
+});
+
+test('demoApi enforces renameTeam validation and preserves hostSetPlatform audit before-snapshot', async () => {
+  const { createDemoApi } = await import('../../src/lib/demoApi.js');
+  const store = new Map();
+  const mockStorage = {
+    getItem: k => (store.has(k) ? store.get(k) : null),
+    setItem: (k, v) => { store.set(k, String(v)); },
+    removeItem: k => { store.delete(k); }
+  };
+  const api = createDemoApi(mockStorage);
+  await api.auth.signIn('demo-host');
+  await assert.rejects(api.renameTeam(1, '   '), /1–60 characters/);
+  await api.hostSetPlatform(1, 1, 1, 'Initial host set');
+  await api.hostSetPlatform(1, 1, 2, 'Correction by host');
+  const data = await api.loadAll();
+  const entry = data.audit.find(a => a.table_name === 'team_round_platforms' && a.reason === 'Correction by host');
+  assert.equal(entry?.old_data?.platform_id, 1);
+  assert.equal(entry?.new_data?.platform_id, 2);
+  api.close?.();
 });

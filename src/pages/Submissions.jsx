@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useMemo, useState } from 'react';
 import { ROUNDS, STATUSES } from '../data';
 import { roundFor, toCsv } from '../lib/rules';
 import { PageHead, Empty, StatusBadge, fmtDate, downloadFile } from '../components/ui';
@@ -10,8 +10,16 @@ export function Submissions({ctx}){
   const [round,setRound]=useState('all');
   const [status,setStatus]=useState('all');
   const [platform,setPlatform]=useState('all');
-  const rows=d.submissions.filter(s=>(round==='all'||s.round_id===Number(round))&&(status==='all'||s.status===status)&&(platform==='all'||s.platform_id===Number(platform))
-    &&`${s.title} ${ctx.teamName(s.team_id)}`.toLowerCase().includes(search.toLowerCase()));
+  const flagCounts=useMemo(()=>{
+    const map=new Map();
+    for(const f of d.teamFlags||[]) map.set(f.team_id,(map.get(f.team_id)||0)+1);
+    return map;
+  },[d.teamFlags]);
+  const rows=useMemo(()=>{
+    const q=search.toLowerCase();
+    return d.submissions.filter(s=>(round==='all'||s.round_id===Number(round))&&(status==='all'||s.status===status)&&(platform==='all'||s.platform_id===Number(platform))
+      &&`${s.title} ${ctx.teamName(s.team_id)}`.toLowerCase().includes(q));
+  },[d.submissions,round,status,platform,search,d.teams]);
   function exportCsv(){
     downloadFile('prompt-wars-submissions.csv',toCsv([
       ['Submission ID','Team','Round','AI platform (declared)','Status','Points','Max','Submitted at','Submitted by','Title','AI chat share link','Prompt(s)','Output','Analysis','Evidence','Artifact file','HTML attached','Local demo details','Demo verified','Evidence link','Initial plan','Revised plan','Risks & mitigation','Notes','Rejection reason'],
@@ -26,7 +34,7 @@ export function Submissions({ctx}){
       <select aria-label="Filter by AI platform" value={platform} onChange={e=>setPlatform(e.target.value)}><option value="all">All platforms</option>{d.platforms.map(p=><option key={p.id} value={p.id}>{p.name}</option>)}</select>
     </div>
     <div className="table-wrap"><table className="submissions-table"><thead><tr><th>Team</th><th>Round</th><th>AI platform</th><th>Status</th><th className="col-num">Score</th><th>AI judge</th><th className="col-action">Action</th></tr></thead><tbody>
-      {rows.map(s=>{const flagCount=(d.teamFlags||[]).filter(f=>f.team_id===s.team_id).length;return <tr key={s.id}><td><span className="team-name-ellipsis" title={ctx.teamName(s.team_id)}>{ctx.teamName(s.team_id)}</span><small>{s.title} · {fmtDate(s.created_at)}{flagCount>0&&<> · <b className="warn-text">{flagCount} {flagCount===1?'flag':'flags'}</b></>}</small></td><td>{s.round_id}. {roundFor(s.round_id)?.name}</td><td>{ctx.platformName(s.platform_id)}</td><td><StatusBadge status={s.status}/>{s.round_id===3&&<small>{s.demo_verified?'Demo verified':'Demo not verified'}</small>}</td><td className="col-num"><b>{ctx.isFullyScored(s)?`${ctx.subTotal(s.id)} / ${roundFor(s.round_id)?.max}`:'—'}</b></td><td><AiStatus ctx={ctx} s={s}/></td><td className="col-action"><button className="button small" onClick={()=>ctx.setModal({type:'review',submissionId:s.id})}>{s.status==='Scored'?'Edit score':s.status==='Rejected'?'View':'Review & score'}</button></td></tr>;})}
+      {rows.map(s=>{const flagCount=flagCounts.get(s.team_id)||0;return <tr key={s.id}><td><span className="team-name-ellipsis" title={ctx.teamName(s.team_id)}>{ctx.teamName(s.team_id)}</span><small>{s.title} · {fmtDate(s.created_at)}{flagCount>0&&<> · <b className="warn-text">{flagCount} {flagCount===1?'flag':'flags'}</b></>}</small></td><td>{s.round_id}. {roundFor(s.round_id)?.name}</td><td>{ctx.platformName(s.platform_id)}</td><td><StatusBadge status={s.status}/>{s.round_id===3&&<small>{s.demo_verified?'Demo verified':'Demo not verified'}</small>}</td><td className="col-num"><b>{ctx.isFullyScored(s)?`${ctx.subTotal(s.id)} / ${roundFor(s.round_id)?.max}`:'—'}</b></td><td><AiStatus ctx={ctx} s={s}/></td><td className="col-action"><button className="button small" onClick={()=>ctx.setModal({type:'review',submissionId:s.id})}>{s.status==='Scored'?'Edit score':s.status==='Rejected'?'View':'Review & score'}</button></td></tr>;})}
       {!rows.length&&<tr><td colSpan="7"><Empty text="No submissions match these filters."/></td></tr>}
     </tbody></table></div></section></>;
 }

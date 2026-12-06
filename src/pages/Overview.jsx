@@ -2,9 +2,9 @@ import React, { useEffect, useRef, useState } from 'react';
 import { MemberChips, RosterEditor, rosterRows, rosterArrays } from '../components/roster.jsx';
 import { ROUNDS, MAX_TOTAL } from '../data';
 import { readinessChecks, isRoundAccepting, roundFor, normalizeNames, teamRegistrationError, formatTeamSize } from '../lib/rules';
-import { useSyncedNow } from '../lib/clock';
+import { useDeadlineTick } from '../lib/clock';
 import { PageHead, Stat, Empty, StatusBadge, RoundState, Field } from '../components/ui';
-import { PlatformPicker } from '../components/modals';
+import { PlatformPicker } from '../components/PlatformPicker';
 import { ArrowUpRight, CaretDown, CheckCircle, ClipboardText, FilePlus, Pulse, Trophy, UserCheck, Users, WarningCircle } from '@phosphor-icons/react';
 
 export function Overview({ctx}){
@@ -100,7 +100,7 @@ function StaffSummary({ctx}){
 
 function MyTeam({ctx}){
   const {d,myTeam,myTeamId}=ctx;
-  const now=useSyncedNow(1000);
+  const now=useDeadlineTick(d.rounds);
   if(!myTeam) return <RegisterTeam ctx={ctx}/>;
   const names=myTeam.member_names||[];
   return <>
@@ -172,6 +172,12 @@ function TeamDetails({ctx,team,names,roles}){
   const [teamName,setTeamName]=useState(team.name);
   const [rows,setRows]=useState(()=>rosterRows(names,roles,max));
   const [problem,setProblem]=useState('');
+  useEffect(()=>{
+    if(!editing){
+      setTeamName(team.name);
+      setRows(rosterRows(names,roles,max));
+    }
+  },[editing,team.name,names.join('\u0000'),roles.join('\u0000'),max]);
   const draft=rosterArrays(rows);
   async function save(e){
     e.preventDefault();

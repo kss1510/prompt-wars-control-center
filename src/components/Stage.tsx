@@ -64,12 +64,14 @@ function ConfettiCanvas({ active }: ConfettiCanvasProps) {
 
   useEffect(() => {
     if (!active) return;
+    if (typeof window !== 'undefined' && window.matchMedia?.('(prefers-reduced-motion: reduce)').matches) return;
     const canvas = canvasRef.current;
     if (!canvas) return;
     const ctx = canvas.getContext('2d');
     if (!ctx) return;
 
     let raf = 0;
+    let visible = typeof document === 'undefined' || document.visibilityState === 'visible';
     const resize = () => {
       canvas.width = window.innerWidth;
       canvas.height = window.innerHeight;
@@ -91,6 +93,8 @@ function ConfettiCanvas({ active }: ConfettiCanvasProps) {
     }));
 
     const draw = () => {
+      raf = 0;
+      if (!visible) return;
       ctx.clearRect(0, 0, canvas.width, canvas.height);
       for (const p of pieces) {
         p.x += p.vx;
@@ -113,10 +117,17 @@ function ConfettiCanvas({ active }: ConfettiCanvasProps) {
       raf = window.requestAnimationFrame(draw);
     };
 
-    raf = window.requestAnimationFrame(draw);
+    const onVisibility = () => {
+      visible = document.visibilityState === 'visible';
+      if (visible && raf === 0) raf = window.requestAnimationFrame(draw);
+      else if (!visible && raf !== 0) { window.cancelAnimationFrame(raf); raf = 0; }
+    };
+    document.addEventListener('visibilitychange', onVisibility);
+    if (visible) raf = window.requestAnimationFrame(draw);
 
     return () => {
       window.cancelAnimationFrame(raf);
+      document.removeEventListener('visibilitychange', onVisibility);
       window.removeEventListener('resize', resize);
     };
   }, [active]);
@@ -152,7 +163,7 @@ export function Stage({
   const { d, board } = ctx;
   const initialSyncRef = useRef<ProjectorSyncState | null>(null);
   if (!initialSyncRef.current) {
-    initialSyncRef.current = !previewMode ? readProjectorSyncState() : null;
+    initialSyncRef.current = !previewMode ? readProjectorSyncState(globalThis.localStorage, serverNow()) : null;
   }
   const initialSync = initialSyncRef.current;
 
@@ -181,6 +192,8 @@ export function Stage({
   const audioRef = useRef<ReturnType<typeof createProjectorAudio> | null>(null);
   const missionAudioRef = useRef<HTMLAudioElement | null>(null);
   const redAlertAudioRef = useRef<HTMLAudioElement | null>(null);
+  const testSfxAudioRef = useRef<HTMLAudioElement | null>(null);
+  const redAlertMissingRef = useRef(false);
   const channelRef = useRef<ReturnType<typeof openProjectorChannel> | null>(null);
   const alertTimerRef = useRef<number | undefined>(undefined);
   const confettiTimerRef = useRef<number | undefined>(undefined);
@@ -224,48 +237,6 @@ export function Stage({
     return 'Check your team portal immediately — a new constraint has been released for Round 4!';
   }, [r4Brief?.update_text]);
 
-  const triggerRedAlert = useCallback((customText?: string | null) => {
-    const alertText = getTwistText(customText);
-    const nowTs = serverNow();
-    window.clearTimeout(alertTimerRef.current);
-    setRedAlert({ text: alertText, at: nowTs });
-    if (!previewMode) {
-      const next = writeProjectorSyncState({
-        redAlert: { text: alertText, at: nowTs, expiresAt: nowTs + 20000 }
-      });
-      syncUpdatedAtRef.current = next.updatedAt;
-      audioRef.current?.unlock();
-      audioRef.current?.playSiren();
-    }
-    alertTimerRef.current = window.setTimeout(() => {
-      setRedAlert(null);
-      if (!previewMode) {
-        const cleared = writeProjectorSyncState({ redAlert: null });
-        syncUpdatedAtRef.current = cleared.updatedAt;
-      }
-    }, 20000);
-  }, [getTwistText, previewMode]);
-
-  const clearRedAlert = useCallback(() => {
-    window.clearTimeout(alertTimerRef.current);
-    setRedAlert(null);
-    if (!previewMode) {
-      audioRef.current?.stopSiren?.();
-      stopRedAlertAudio();
-      const cleared = writeProjectorSyncState({ redAlert: null });
-      syncUpdatedAtRef.current = cleared.updatedAt;
-    }
-  }, [previewMode]);
-
-  const triggerFanfare = useCallback(() => {
-    if (previewMode) return;
-    window.clearTimeout(confettiTimerRef.current);
-    setConfetti(true);
-    audioRef.current?.unlock();
-    audioRef.current?.playFanfare();
-    confettiTimerRef.current = window.setTimeout(() => setConfetti(false), 12000);
-  }, [previewMode]);
-
   const stopMissionAudio = useCallback(() => {
     const el = missionAudioRef.current;
     if (!el) return;
@@ -284,6 +255,48 @@ export function Stage({
     } catch { /* ignore */ }
   }, []);
 
+  const triggerRedAlert = useCallback((customText?: string | null) => {
+    const alertText = getTwistText(customText);
+    const nowTs = serverNow();
+    window.clearTimeout(alertTimerRef.current);
+    setRedAlert({ text: alertText, at: nowTs });
+    if (!previewMode) {
+      const next = writeProjectorSyncState({
+        redAlert: { text: alertText, at: nowTs, expiresAt: nowTs + 20000 }
+      }, globalThis.localStorage, nowTs);
+      syncUpdatedAtRef.current = next.updatedAt;
+      audioRef.current?.unlock();
+      audioRef.current?.playSiren();
+    }
+    alertTimerRef.current = window.setTimeout(() => {
+      setRedAlert(null);
+      if (!previewMode) {
+        const cleared = writeProjectorSyncState({ redAlert: null }, globalThis.localStorage, serverNow());
+        syncUpdatedAtRef.current = cleared.updatedAt;
+      }
+    }, 20000);
+  }, [getTwistText, previewMode]);
+
+  const clearRedAlert = useCallback(() => {
+    window.clearTimeout(alertTimerRef.current);
+    setRedAlert(null);
+    if (!previewMode) {
+      audioRef.current?.stopSiren?.();
+      stopRedAlertAudio();
+      const cleared = writeProjectorSyncState({ redAlert: null }, globalThis.localStorage, serverNow());
+      syncUpdatedAtRef.current = cleared.updatedAt;
+    }
+  }, [previewMode, stopRedAlertAudio]);
+
+  const triggerFanfare = useCallback(() => {
+    if (previewMode) return;
+    window.clearTimeout(confettiTimerRef.current);
+    setConfetti(true);
+    audioRef.current?.unlock();
+    audioRef.current?.playFanfare();
+    confettiTimerRef.current = window.setTimeout(() => setConfetti(false), 12000);
+  }, [previewMode]);
+
   const stopAllAudio = useCallback(() => {
     window.clearTimeout(alertTimerRef.current);
     window.clearTimeout(confettiTimerRef.current);
@@ -291,7 +304,10 @@ export function Stage({
       audioRef.current?.muteAll();
       stopMissionAudio();
       stopRedAlertAudio();
-      const cleared = writeProjectorSyncState({ redAlert: null });
+      if (testSfxAudioRef.current) {
+        try { testSfxAudioRef.current.pause(); testSfxAudioRef.current.currentTime = 0; } catch { /* ignore */ }
+      }
+      const cleared = writeProjectorSyncState({ redAlert: null }, globalThis.localStorage, serverNow());
       syncUpdatedAtRef.current = cleared.updatedAt;
     }
     setRedAlert(null);
@@ -345,11 +361,24 @@ export function Stage({
     };
   }, [audioUnlocked, previewMode]);
 
-  // Tick timer smoothly.
+  // Tick timer smoothly at the displayed-second boundary (max 1Hz while active, 0Hz when idle).
+  const hasOpenRound = (d.rounds || []).some((r: any) => r.status === 'open');
   useEffect(() => {
-    const id = window.setInterval(() => setNow(serverNow()), previewMode ? 1000 : 250);
+    if (!hasOpenRound && !redAlert) {
+      setNow(serverNow());
+      return undefined;
+    }
+    let lastBucket = Math.floor(serverNow() / 1000);
+    const id = window.setInterval(() => {
+      const cur = serverNow();
+      const bucket = Math.floor(cur / 1000);
+      if (bucket !== lastBucket) {
+        lastBucket = bucket;
+        setNow(cur);
+      }
+    }, previewMode ? 1000 : 250);
     return () => window.clearInterval(id);
-  }, [previewMode]);
+  }, [previewMode, hasOpenRound, Boolean(redAlert)]);
 
   // Sync audio state listener and dispose on unmount (disabled in previewMode).
   useEffect(() => {
@@ -364,6 +393,10 @@ export function Stage({
       window.clearTimeout(confettiTimerRef.current);
       stopMissionAudio();
       stopRedAlertAudio();
+      if (testSfxAudioRef.current) {
+        try { testSfxAudioRef.current.pause(); testSfxAudioRef.current.currentTime = 0; } catch { /* ignore */ }
+        testSfxAudioRef.current = null;
+      }
       missionAudioRef.current = null;
       redAlertAudioRef.current = null;
       audio.dispose();
@@ -405,15 +438,16 @@ export function Stage({
       return undefined;
     }
     stopRedAlertAudio();
-    if (typeof Audio === 'function') {
+    if (!redAlertMissingRef.current && typeof Audio === 'function') {
       try {
         const alertAudio = new Audio('/sounds/red-alert.mp3');
+        alertAudio.addEventListener('error', () => { redAlertMissingRef.current = true; }, { once: true });
         alertAudio.currentTime = 0;
         alertAudio.volume = effectiveOutputVolume;
         redAlertAudioRef.current = alertAudio;
-        alertAudio.play()?.catch?.(() => { });
+        alertAudio.play()?.catch?.(() => { redAlertMissingRef.current = true; });
       } catch {
-        // Ignore missing audio file or autoplay errors cleanly.
+        redAlertMissingRef.current = true;
       }
     }
     return () => {
@@ -496,13 +530,14 @@ export function Stage({
       setMissionPassed((sync.missionPassed as MissionPassedPayload | null) || null);
     }
     if ('redAlert' in sync) {
-      if (sync.redAlert && (!sync.redAlert.expiresAt || sync.redAlert.expiresAt > Date.now())) {
+      const nowTs = serverNow();
+      if (sync.redAlert && (!sync.redAlert.expiresAt || sync.redAlert.expiresAt > nowTs)) {
         setRedAlert({ text: sync.redAlert.text, at: sync.redAlert.at });
         window.clearTimeout(alertTimerRef.current);
         if (sync.redAlert.expiresAt) {
           alertTimerRef.current = window.setTimeout(
             () => setRedAlert(null),
-            Math.max(250, sync.redAlert.expiresAt - Date.now())
+            Math.max(250, sync.redAlert.expiresAt - nowTs)
           );
         }
       } else {
@@ -609,22 +644,27 @@ export function Stage({
         case 'TEST_MISSION_PASSED_SFX':
           if (typeof Audio === 'function') {
             try {
+              testSfxAudioRef.current?.pause();
               const sfx = new Audio('/sounds/gta-san-andreas-mission-complete-sound-hq.mp3');
               sfx.currentTime = 0;
               sfx.volume = effectiveOutputVolumeRef.current;
+              testSfxAudioRef.current = sfx;
               sfx.play()?.catch?.(() => { });
             } catch { /* ignore */ }
           }
           break;
         case 'TEST_RED_ALERT_SFX':
           audioRef.current?.playSiren();
-          if (typeof Audio === 'function') {
+          if (!redAlertMissingRef.current && typeof Audio === 'function') {
             try {
+              testSfxAudioRef.current?.pause();
               const sfx = new Audio('/sounds/red-alert.mp3');
+              sfx.addEventListener('error', () => { redAlertMissingRef.current = true; }, { once: true });
               sfx.currentTime = 0;
               sfx.volume = effectiveOutputVolumeRef.current;
-              sfx.play()?.catch?.(() => { });
-            } catch { /* ignore */ }
+              testSfxAudioRef.current = sfx;
+              sfx.play()?.catch?.(() => { redAlertMissingRef.current = true; });
+            } catch { redAlertMissingRef.current = true; }
           }
           break;
         case 'MUTE_ALL':

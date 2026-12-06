@@ -89,6 +89,8 @@ export function ProjectorControl({ ctx }) {
   const channelRef = useRef(null);
   const localAudioRef = useRef(null);
   const localMissionAudioRef = useRef(null);
+  const localTestSfxRef = useRef(null);
+  const redAlertMissingRef = useRef(false);
   const projectorWinRef = useRef(null);
   const previewStageRef = useRef(null);
   const cueTimerRef = useRef(null);
@@ -97,7 +99,7 @@ export function ProjectorControl({ ctx }) {
   const prevVolumeRef = useRef(80);
   const initialSyncRef = useRef(null);
   if (!initialSyncRef.current) {
-    initialSyncRef.current = readProjectorSyncState();
+    initialSyncRef.current = readProjectorSyncState(globalThis.localStorage, serverNow());
   }
   const initialSync = initialSyncRef.current;
   const lastSyncAtRef = useRef(initialSync.updatedAt || 0);
@@ -133,8 +135,8 @@ export function ProjectorControl({ ctx }) {
 
   const nowSnapshot = serverNow();
   const previewState = useMemo(
-    () => resolveProjectorState({ rounds: d.rounds, submissions: d.submissions, settings: d.settings, viewOverride, now: nowSnapshot }),
-    [d.rounds, d.submissions, d.settings, viewOverride, deadlineEpoch, nowSnapshot]
+    () => resolveProjectorState({ rounds: d.rounds, submissions: d.submissions, settings: d.settings, viewOverride, now: serverNow() }),
+    [d.rounds, d.submissions, d.settings, viewOverride, deadlineEpoch]
   );
 
   // Re-render once right after any open round's deadline expires so controls flip cleanly without 4Hz polling.
@@ -313,6 +315,13 @@ export function ProjectorControl({ ctx }) {
         } catch { /* ignore */ }
         localMissionAudioRef.current = null;
       }
+      if (localTestSfxRef.current) {
+        try {
+          localTestSfxRef.current.pause();
+          localTestSfxRef.current.currentTime = 0;
+        } catch { /* ignore */ }
+        localTestSfxRef.current = null;
+      }
       localAudioRef.current?.dispose();
     };
   }, [applySyncSnapshot]);
@@ -337,17 +346,18 @@ export function ProjectorControl({ ctx }) {
   const timerRoundClosesAt = previewState.timerRound?.closes_at ?? null;
   const timerRoundStartedAt = previewState.timerRound?.started_at ?? null;
   useEffect(() => {
-    const clock = computeTimerClock(previewState.timerRound, Date.now());
+    const nowTs = serverNow();
+    const clock = computeTimerClock(previewState.timerRound, nowTs);
     const nextTimerSync = timerRoundId
       ? {
           roundId: timerRoundId,
           status: timerRoundStatus,
           endsAt: clock.endsAt,
           remainingSeconds: clock.remainingSeconds,
-          updatedAt: Date.now()
+          updatedAt: nowTs
         }
       : null;
-    const next = writeProjectorSyncState({ timerSync: nextTimerSync });
+    const next = writeProjectorSyncState({ timerSync: nextTimerSync }, globalThis.localStorage, nowTs);
     lastSyncAtRef.current = next.updatedAt;
     channelRef.current?.postMessage({ type: 'SYNC_STATE', state: next });
   }, [timerRoundId, timerRoundStatus, timerRoundClosesAt, timerRoundStartedAt]);
@@ -581,17 +591,29 @@ export function ProjectorControl({ ctx }) {
     send({ type: 'TEST_AUDIO' });
   }, [send, volume]);
 
+  const stopLocalTestSfx = useCallback(() => {
+    const el = localTestSfxRef.current;
+    if (!el) return;
+    try {
+      el.pause();
+      el.currentTime = 0;
+    } catch { /* ignore */ }
+    localTestSfxRef.current = null;
+  }, []);
+
   const handleTestMissionPassedSfx = useCallback(() => {
     send({ type: 'TEST_MISSION_PASSED_SFX' });
     if (!connected && typeof Audio === 'function') {
+      stopLocalTestSfx();
       try {
         const sfx = new Audio('/sounds/gta-san-andreas-mission-complete-sound-hq.mp3');
         sfx.currentTime = 0;
         sfx.volume = Math.max(0, Math.min(1, volume / 100));
+        localTestSfxRef.current = sfx;
         sfx.play()?.catch?.(() => {});
       } catch { /* ignore */ }
     }
-  }, [connected, send, volume]);
+  }, [connected, send, stopLocalTestSfx, volume]);
 
   const handleTestRedAlertSfx = useCallback(() => {
     send({ type: 'TEST_RED_ALERT_SFX' });
@@ -599,16 +621,19 @@ export function ProjectorControl({ ctx }) {
       localAudioRef.current?.unlock();
       localAudioRef.current?.setVolume(volume / 100);
       localAudioRef.current?.playSiren();
-      if (typeof Audio === 'function') {
+      if (!redAlertMissingRef.current && typeof Audio === 'function') {
+        stopLocalTestSfx();
         try {
           const sfx = new Audio('/sounds/red-alert.mp3');
+          sfx.addEventListener('error', () => { redAlertMissingRef.current = true; }, { once: true });
           sfx.currentTime = 0;
           sfx.volume = Math.max(0, Math.min(1, volume / 100));
-          sfx.play()?.catch?.(() => {});
-        } catch { /* ignore */ }
+          localTestSfxRef.current = sfx;
+          sfx.play()?.catch?.(() => { redAlertMissingRef.current = true; });
+        } catch { redAlertMissingRef.current = true; }
       }
     }
-  }, [connected, send, volume]);
+  }, [connected, send, stopLocalTestSfx, volume]);
 
   useEffect(() => {
     const onKeyDown = (event) => {

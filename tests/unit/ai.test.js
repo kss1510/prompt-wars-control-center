@@ -350,3 +350,9 @@ test('simulated judge enforces strict round caps and avoids false-positive flags
   assert.ok(r4Copy.points[2] <= 1);
   assert.ok(r4Copy.points[3] <= 2);
 });
+
+test('scoreRound and scoreSubmission reject non-integer IDs with 400 instead of hitting the store', async () => {
+  const store = fakeStore();
+  await assert.rejects(scoreRound({ store, gemini: roundReply([]), caller: host, roundId: NaN, models: MODELS }), e => e instanceof ApiError && e.status === 400);
+  await assert.rejects(scoreSubmission({ store, gemini: async () => '', caller: host, submissionId: NaN, models: MODELS }), e => e instanceof ApiError && e.status === 400);
+});

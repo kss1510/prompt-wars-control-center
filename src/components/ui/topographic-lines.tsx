@@ -79,21 +79,25 @@ export function TopographicLines({
   });
   const ripples = useRef<Array<{ x: number; y: number; start: number }>>([]);
   const timeRef = useRef(0);
+  const boundsRef = useRef({ left: 0, top: 0 });
   const inView = useInView(containerRef, { amount: 'some' });
   const reduce = useReducedMotion();
 
   useEffect(() => {
     if (!interactive || reduce) return undefined;
 
-    const readCoords = (event: PointerEvent) => {
+    const updateBounds = () => {
       const targetCanvas = canvasRef.current;
-      if (!targetCanvas) return null;
+      if (!targetCanvas) return;
       const rect = targetCanvas.getBoundingClientRect();
-      return {
-        x: event.clientX - rect.left,
-        y: event.clientY - rect.top
-      };
+      boundsRef.current = { left: rect.left, top: rect.top };
     };
+    updateBounds();
+
+    const readCoords = (event: PointerEvent) => ({
+      x: event.clientX - boundsRef.current.left,
+      y: event.clientY - boundsRef.current.top
+    });
 
     const handleMove = (event: PointerEvent) => {
       const coords = readCoords(event);
@@ -140,12 +144,14 @@ export function TopographicLines({
     window.addEventListener('pointermove', handleMove, { passive: true });
     window.addEventListener('pointerdown', handleDown, { passive: true });
     window.addEventListener('pointerup', handleTouchEnd, { passive: true });
+    window.addEventListener('resize', updateBounds, { passive: true });
     document.documentElement.addEventListener('mouseleave', handleLeave);
 
     return () => {
       window.removeEventListener('pointermove', handleMove);
       window.removeEventListener('pointerdown', handleDown);
       window.removeEventListener('pointerup', handleTouchEnd);
+      window.removeEventListener('resize', updateBounds);
       document.documentElement.removeEventListener('mouseleave', handleLeave);
     };
   }, [interactive, reduce]);
@@ -162,6 +168,7 @@ export function TopographicLines({
     let disposed = false;
     let visible = document.visibilityState === 'visible';
     let lastNow = performance.now();
+    let lastDraw = 0;
     let width = 0;
     let height = 0;
     let dpr = 1;
@@ -172,9 +179,10 @@ export function TopographicLines({
 
     const updateSize = () => {
       const rect = container.getBoundingClientRect();
+      boundsRef.current = { left: rect.left, top: rect.top };
       width = Math.max(1, Math.round(rect.width));
       height = Math.max(1, Math.round(rect.height));
-      dpr = Math.min(window.devicePixelRatio || 1, 2);
+      dpr = Math.min(window.devicePixelRatio || 1, 1.5);
 
       const targetW = Math.max(1, Math.round(width * dpr));
       const targetH = Math.max(1, Math.round(height * dpr));
@@ -248,102 +256,107 @@ export function TopographicLines({
       const maxIso = 0.80;
       const step = (maxIso - minIso) / (count - 1);
 
-      for (let lvl = 0; lvl < count; lvl++) {
-        const isMajor = lvl % 4 === 0;
-        const iso = minIso + lvl * step;
-        ctx.strokeStyle = lineColor || (isMajor ? 'rgba(27, 27, 31, 0.66)' : 'rgba(27, 27, 31, 0.28)');
-        ctx.lineWidth = isMajor ? 1.4 : 1;
+      // Batch all minor contours and all major contours into two Canvas2D stroke() passes.
+      for (let pass = 0; pass < 2; pass++) {
+        const wantMajor = pass === 1;
+        ctx.strokeStyle = lineColor || (wantMajor ? 'rgba(27, 27, 31, 0.66)' : 'rgba(27, 27, 31, 0.28)');
+        ctx.lineWidth = wantMajor ? 1.4 : 1;
         ctx.beginPath();
 
-        for (let j = 0; j < rows - 1; j++) {
-          const y0 = j * cell;
-          const y1 = y0 + cell;
-          const r0 = j * cols;
-          const r1 = r0 + cols;
+        for (let lvl = 0; lvl < count; lvl++) {
+          const isMajor = lvl % 4 === 0;
+          if (isMajor !== wantMajor) continue;
+          const iso = minIso + lvl * step;
 
-          for (let i = 0; i < cols - 1; i++) {
-            const tl = field[r0 + i];
-            const tr = field[r0 + i + 1];
-            const br = field[r1 + i + 1];
-            const bl = field[r1 + i];
+          for (let j = 0; j < rows - 1; j++) {
+            const y0 = j * cell;
+            const y1 = y0 + cell;
+            const r0 = j * cols;
+            const r1 = r0 + cols;
 
-            const mask =
-              (tl >= iso ? 8 : 0) |
-              (tr >= iso ? 4 : 0) |
-              (br >= iso ? 2 : 0) |
-              (bl >= iso ? 1 : 0);
+            for (let i = 0; i < cols - 1; i++) {
+              const tl = field[r0 + i];
+              const tr = field[r0 + i + 1];
+              const br = field[r1 + i + 1];
+              const bl = field[r1 + i];
 
-            if (mask === 0 || mask === 15) continue;
+              const mask =
+                (tl >= iso ? 8 : 0) |
+                (tr >= iso ? 4 : 0) |
+                (br >= iso ? 2 : 0) |
+                (bl >= iso ? 1 : 0);
 
-            const x0 = i * cell;
-            const x1 = x0 + cell;
+              if (mask === 0 || mask === 15) continue;
 
-            // Edge midpoints: top(0), right(1), bottom(2), left(3)
-            const tx = x0 + edgeLerp(tl, tr, iso) * cell;
-            const ry = y0 + edgeLerp(tr, br, iso) * cell;
-            const bx = x0 + edgeLerp(bl, br, iso) * cell;
-            const ly = y0 + edgeLerp(tl, bl, iso) * cell;
+              const x0 = i * cell;
+              const x1 = x0 + cell;
 
-            switch (mask) {
-              case 1:
-              case 14:
-                ctx.moveTo(x0, ly);
-                ctx.lineTo(bx, y1);
-                break;
-              case 2:
-              case 13:
-                ctx.moveTo(bx, y1);
-                ctx.lineTo(x1, ry);
-                break;
-              case 3:
-              case 12:
-                ctx.moveTo(x0, ly);
-                ctx.lineTo(x1, ry);
-                break;
-              case 4:
-              case 11:
-                ctx.moveTo(tx, y0);
-                ctx.lineTo(x1, ry);
-                break;
-              case 5: {
-                const center = (tl + tr + br + bl) * 0.25;
-                if (center >= iso) {
-                  ctx.moveTo(x0, ly);
-                  ctx.lineTo(tx, y0);
-                  ctx.moveTo(bx, y1);
-                  ctx.lineTo(x1, ry);
-                } else {
+              const tx = x0 + edgeLerp(tl, tr, iso) * cell;
+              const ry = y0 + edgeLerp(tr, br, iso) * cell;
+              const bx = x0 + edgeLerp(bl, br, iso) * cell;
+              const ly = y0 + edgeLerp(tl, bl, iso) * cell;
+
+              switch (mask) {
+                case 1:
+                case 14:
                   ctx.moveTo(x0, ly);
                   ctx.lineTo(bx, y1);
-                  ctx.moveTo(tx, y0);
-                  ctx.lineTo(x1, ry);
-                }
-                break;
-              }
-              case 6:
-              case 9:
-                ctx.moveTo(tx, y0);
-                ctx.lineTo(bx, y1);
-                break;
-              case 7:
-              case 8:
-                ctx.moveTo(x0, ly);
-                ctx.lineTo(tx, y0);
-                break;
-              case 10: {
-                const center = (tl + tr + br + bl) * 0.25;
-                if (center >= iso) {
-                  ctx.moveTo(tx, y0);
-                  ctx.lineTo(x1, ry);
-                  ctx.moveTo(x0, ly);
-                  ctx.lineTo(bx, y1);
-                } else {
-                  ctx.moveTo(x0, ly);
-                  ctx.lineTo(tx, y0);
+                  break;
+                case 2:
+                case 13:
                   ctx.moveTo(bx, y1);
                   ctx.lineTo(x1, ry);
+                  break;
+                case 3:
+                case 12:
+                  ctx.moveTo(x0, ly);
+                  ctx.lineTo(x1, ry);
+                  break;
+                case 4:
+                case 11:
+                  ctx.moveTo(tx, y0);
+                  ctx.lineTo(x1, ry);
+                  break;
+                case 5: {
+                  const center = (tl + tr + br + bl) * 0.25;
+                  if (center >= iso) {
+                    ctx.moveTo(x0, ly);
+                    ctx.lineTo(tx, y0);
+                    ctx.moveTo(bx, y1);
+                    ctx.lineTo(x1, ry);
+                  } else {
+                    ctx.moveTo(x0, ly);
+                    ctx.lineTo(bx, y1);
+                    ctx.moveTo(tx, y0);
+                    ctx.lineTo(x1, ry);
+                  }
+                  break;
                 }
-                break;
+                case 6:
+                case 9:
+                  ctx.moveTo(tx, y0);
+                  ctx.lineTo(bx, y1);
+                  break;
+                case 7:
+                case 8:
+                  ctx.moveTo(x0, ly);
+                  ctx.lineTo(tx, y0);
+                  break;
+                case 10: {
+                  const center = (tl + tr + br + bl) * 0.25;
+                  if (center >= iso) {
+                    ctx.moveTo(tx, y0);
+                    ctx.lineTo(x1, ry);
+                    ctx.moveTo(x0, ly);
+                    ctx.lineTo(bx, y1);
+                  } else {
+                    ctx.moveTo(x0, ly);
+                    ctx.lineTo(tx, y0);
+                    ctx.moveTo(bx, y1);
+                    ctx.lineTo(x1, ry);
+                  }
+                  break;
+                }
               }
             }
           }
@@ -361,14 +374,17 @@ export function TopographicLines({
     function tick(now: number) {
       raf = 0;
       if (disposed || !visible || !inView) return;
-      const dt = Math.min((now - lastNow) / 1000, 0.1);
-      lastNow = now;
-      timeRef.current += dt;
-      const ptr = pointer.current;
-      ptr.smoothX += (ptr.x - ptr.smoothX) * Math.min(1, dt * 10);
-      ptr.smoothY += (ptr.y - ptr.smoothY) * Math.min(1, dt * 10);
-      ptr.strength += (ptr.target - ptr.strength) * Math.min(1, dt * 7);
-      drawFrame(timeRef.current);
+      if (lastDraw === 0 || now - lastDraw >= 32) {
+        lastDraw = now;
+        const dt = Math.min((now - lastNow) / 1000, 0.1);
+        lastNow = now;
+        timeRef.current += dt;
+        const ptr = pointer.current;
+        ptr.smoothX += (ptr.x - ptr.smoothX) * Math.min(1, dt * 10);
+        ptr.smoothY += (ptr.y - ptr.smoothY) * Math.min(1, dt * 10);
+        ptr.strength += (ptr.target - ptr.strength) * Math.min(1, dt * 7);
+        drawFrame(timeRef.current);
+      }
       scheduleNext();
     }
 

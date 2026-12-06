@@ -302,6 +302,9 @@ export function WavesShaderBackground({ className = '' }: { className?: string }
     let raf = 0;
     let visible = document.visibilityState === 'visible';
     let inView = true;
+    let contextLost = false;
+    const motionQuery = window.matchMedia?.('(prefers-reduced-motion: reduce)');
+    let reducedMotion = Boolean(motionQuery?.matches);
     let disposed = false;
     const start = performance.now();
     let lastDraw = 0;
@@ -322,22 +325,21 @@ export function WavesShaderBackground({ className = '' }: { className?: string }
     };
 
     const requestRender = () => {
-      if (!disposed && visible && inView && raf === 0) {
+      if (!disposed && !contextLost && visible && inView && raf === 0) {
         raf = requestAnimationFrame(render);
       }
     };
 
     function render(now: number) {
       raf = 0;
-      if (disposed || !visible || !inView) return;
-      if (lastDraw === 0 || now - lastDraw >= 32) {
+      if (disposed || contextLost || !visible || !inView) return;
+      if (lastDraw === 0 || now - lastDraw >= 32 || reducedMotion) {
         lastDraw = now;
-        resizeCanvas();
         const seconds = (now - start) / 1000;
         gl.uniform4f(uni.scene, canvas.width, canvas.height, seconds * -0.67, 4.0);
         gl.drawArrays(gl.TRIANGLES, 0, 3);
       }
-      requestRender();
+      if (!reducedMotion) requestRender();
     }
 
     const resizeObserver = new ResizeObserver(() => {
@@ -364,9 +366,27 @@ export function WavesShaderBackground({ className = '' }: { className?: string }
         raf = 0;
       }
     };
+    const onMotionChange = (e: MediaQueryListEvent) => {
+      reducedMotion = e.matches;
+      if (!reducedMotion) requestRender();
+      else if (raf !== 0) { cancelAnimationFrame(raf); raf = 0; }
+    };
+    const onContextLost = (e: Event) => {
+      e.preventDefault();
+      contextLost = true;
+      if (raf !== 0) { cancelAnimationFrame(raf); raf = 0; }
+    };
+    const onContextRestored = () => {
+      contextLost = false;
+      requestRender();
+    };
     document.addEventListener('visibilitychange', onVisibilityChange);
+    motionQuery?.addEventListener?.('change', onMotionChange);
+    canvas.addEventListener('webglcontextlost', onContextLost);
+    canvas.addEventListener('webglcontextrestored', onContextRestored);
     window.addEventListener('resize', resizeCanvas);
 
+    resizeCanvas();
     requestRender();
 
     return () => {
@@ -375,6 +395,9 @@ export function WavesShaderBackground({ className = '' }: { className?: string }
       resizeObserver.disconnect();
       intersectionObserver.disconnect();
       document.removeEventListener('visibilitychange', onVisibilityChange);
+      motionQuery?.removeEventListener?.('change', onMotionChange);
+      canvas.removeEventListener('webglcontextlost', onContextLost);
+      canvas.removeEventListener('webglcontextrestored', onContextRestored);
       window.removeEventListener('resize', resizeCanvas);
       gl.deleteBuffer(buf);
       gl.deleteProgram(program);

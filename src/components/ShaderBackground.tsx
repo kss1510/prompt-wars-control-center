@@ -348,17 +348,21 @@ export function ShaderBackground({ className }: { className?: string }) {
     let bounds = canvas.getBoundingClientRect()
     let raf = 0
     let lastNow: number | null = null
+    let lastDraw = 0
     let visible = document.visibilityState === "visible"
     let inView = true
+    let contextLost = false
+    const motionQuery = window.matchMedia?.("(prefers-reduced-motion: reduce)")
+    let reducedMotion = Boolean(motionQuery?.matches)
     let disposed = false
     const start = performance.now()
     const timeAnimated = Math.abs(UNIFORMS.timeScale) > 0.0001
 
     const resizeCanvas = () => {
-      const dpr = Math.min(window.devicePixelRatio || 1, 2)
+      const dpr = Math.min(window.devicePixelRatio || 1, 1.5)
       const rawWidth = Math.max(1, Math.round(bounds.width * dpr))
       const rawHeight = Math.max(1, Math.round(bounds.height * dpr))
-      const pixelScale = Math.min(1, Math.sqrt(2_000_000 / Math.max(1, rawWidth * rawHeight)))
+      const pixelScale = Math.min(1, Math.sqrt(1_500_000 / Math.max(1, rawWidth * rawHeight)))
       const width = Math.max(1, Math.round(rawWidth * pixelScale))
       const height = Math.max(1, Math.round(rawHeight * pixelScale))
       if (canvas.width !== width || canvas.height !== height) {
@@ -369,7 +373,7 @@ export function ShaderBackground({ className }: { className?: string }) {
     }
 
     function requestRender() {
-      if (!disposed && visible && inView && raf === 0) {
+      if (!disposed && !contextLost && visible && inView && raf === 0) {
         raf = requestAnimationFrame(render)
       }
     }
@@ -388,7 +392,6 @@ export function ShaderBackground({ className }: { className?: string }) {
     }
     const onPointerMove = (event: PointerEvent) => {
       pointerKnown = true; pointerClientX = event.clientX; pointerClientY = event.clientY
-      bounds = canvas.getBoundingClientRect()
       updatePointerTarget()
     }
     const onPointerLeave = () => { pointerKnown = false; targetPresence = 0; requestRender() }
@@ -419,10 +422,32 @@ export function ShaderBackground({ className }: { className?: string }) {
       else if (raf !== 0) { cancelAnimationFrame(raf); raf = 0; lastNow = null }
     }
     document.addEventListener("visibilitychange", onVisibilityChange)
+    const onMotionChange = (e: MediaQueryListEvent) => {
+      reducedMotion = e.matches
+      if (!reducedMotion) requestRender()
+      else if (raf !== 0) { cancelAnimationFrame(raf); raf = 0; lastNow = null }
+    }
+    motionQuery?.addEventListener?.("change", onMotionChange)
+    const onContextLost = (e: Event) => {
+      e.preventDefault()
+      contextLost = true
+      if (raf !== 0) { cancelAnimationFrame(raf); raf = 0; lastNow = null }
+    }
+    const onContextRestored = () => {
+      contextLost = false
+      requestRender()
+    }
+    canvas.addEventListener("webglcontextlost", onContextLost)
+    canvas.addEventListener("webglcontextrestored", onContextRestored)
 
     function render(now: number) {
       raf = 0
-      if (disposed || !visible || !inView) return
+      if (disposed || contextLost || !visible || !inView) return
+      if (lastDraw !== 0 && now - lastDraw < 32 && !reducedMotion) {
+        requestRender()
+        return
+      }
+      lastDraw = now
       const dt = lastNow === null ? 0 : Math.min((now - lastNow) / 1000, 0.1)
       lastNow = now
       const follow = 1 - Math.exp(-12 * dt)
@@ -437,7 +462,7 @@ export function ShaderBackground({ className }: { className?: string }) {
       const pointerSettling =
         Math.abs(targetX - mouseX) > 0.001 || Math.abs(targetY - mouseY) > 0.001 ||
         Math.abs(targetPresence - cursorPresence) > 0.001
-      if (timeAnimated || pointerSettling) requestRender()
+      if (!reducedMotion && (timeAnimated || pointerSettling)) requestRender()
       else lastNow = null
     }
     requestRender()
@@ -447,6 +472,9 @@ export function ShaderBackground({ className }: { className?: string }) {
       resizeObserver.disconnect()
       intersectionObserver.disconnect()
       document.removeEventListener("visibilitychange", onVisibilityChange)
+      motionQuery?.removeEventListener?.("change", onMotionChange)
+      canvas.removeEventListener("webglcontextlost", onContextLost)
+      canvas.removeEventListener("webglcontextrestored", onContextRestored)
       window.removeEventListener("resize", updateLayout)
       if (UNIFORMS.cursorEnabled) {
         window.removeEventListener("pointermove", onPointerMove)

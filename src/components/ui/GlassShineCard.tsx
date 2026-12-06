@@ -1,4 +1,4 @@
-import React, { useRef, useState } from 'react';
+import React, { useEffect, useRef } from 'react';
 
 export type GlassShineCardProps = {
   children: React.ReactNode;
@@ -11,6 +11,7 @@ export type GlassShineCardProps = {
 /**
  * Obsidian Glass card with interactive radial #51f0a8 mouse spotlight,
  * subtle Mint Signal ambient glow, diagonal glass shine sweep, and gradient headline.
+ * Updates CSS variables directly via rAF so mouse movement never re-renders children.
  */
 export function GlassShineCard({
   children,
@@ -20,25 +21,49 @@ export function GlassShineCard({
   className = ''
 }: GlassShineCardProps) {
   const cardRef = useRef<HTMLElement>(null);
-  const [spot, setSpot] = useState({ x: 0, y: 0, active: false });
+  const spotRef = useRef({ x: 0, y: 0, active: false });
+  const rafRef = useRef(0);
+
+  useEffect(() => () => {
+    if (rafRef.current) cancelAnimationFrame(rafRef.current);
+  }, []);
+
+  const scheduleApply = () => {
+    if (rafRef.current) return;
+    rafRef.current = requestAnimationFrame(() => {
+      rafRef.current = 0;
+      const el = cardRef.current;
+      if (!el) return;
+      const { x, y, active } = spotRef.current;
+      el.style.setProperty('--spot-x', `${x}px`);
+      el.style.setProperty('--spot-y', `${y}px`);
+      el.style.setProperty('--spot-opacity', active ? '1' : '0');
+    });
+  };
 
   const handleMouseMove = (e: React.MouseEvent<HTMLElement>) => {
     const rect = cardRef.current?.getBoundingClientRect();
     if (!rect) return;
-    setSpot({ x: e.clientX - rect.left, y: e.clientY - rect.top, active: true });
+    spotRef.current = { x: e.clientX - rect.left, y: e.clientY - rect.top, active: true };
+    scheduleApply();
+  };
+
+  const handleMouseLeave = () => {
+    spotRef.current.active = false;
+    scheduleApply();
   };
 
   return (
     <section
       ref={cardRef}
       onMouseMove={handleMouseMove}
-      onMouseLeave={() => setSpot((s) => ({ ...s, active: false }))}
+      onMouseLeave={handleMouseLeave}
       className={`glass-shine-card ${className}`}
       style={
         {
-          '--spot-x': `${spot.x}px`,
-          '--spot-y': `${spot.y}px`,
-          '--spot-opacity': spot.active ? 1 : 0
+          '--spot-x': '0px',
+          '--spot-y': '0px',
+          '--spot-opacity': 0
         } as React.CSSProperties
       }
     >

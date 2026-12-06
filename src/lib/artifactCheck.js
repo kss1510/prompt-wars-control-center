@@ -337,7 +337,12 @@ function checkCss(css, firstLine, add, stats) {
     }
     stripped += c;
     if (c === '"' || c === "'") {
-      const end = css.indexOf(c, i + 1);
+      let end = -1;
+      for (let j = i + 1; j < css.length; j++) {
+        if (css[j] === '\\') { j++; continue; }
+        if (css[j] === '\n') { line++; }
+        if (css[j] === c) { end = j; break; }
+      }
       if (end === -1) { add('error', line, 'A CSS string is missing its closing quote.'); return; }
       stripped += css.slice(i + 1, end + 1);
       i = end;

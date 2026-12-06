@@ -1,15 +1,27 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { PageHead } from '../components/ui';
 import { ArtifactWorkbench } from '../components/ArtifactWorkbench';
+import { FORGE_DRAFT_KEY, readForgeDraft } from '../lib/forgeDraft';
 import { Laptop } from '@phosphor-icons/react';
 
-export const FORGE_DRAFT_KEY = 'pw-forge-draft';
-export function readForgeDraft(){ try { return localStorage.getItem(FORGE_DRAFT_KEY)||''; } catch { return ''; } }
+export { FORGE_DRAFT_KEY, readForgeDraft };
 
 /** Round 3 workspace: check and preview the team's HTML while building it. Drafts stay in this browser. */
 export function ForgePage({ctx}){
   const [html,setHtml]=useState(readForgeDraft);
-  useEffect(()=>{ try { localStorage.setItem(FORGE_DRAFT_KEY,html); } catch { /* private window */ } },[html]);
+  const latestRef=useRef(html);
+  latestRef.current=html;
+  useEffect(()=>{
+    const id=window.setTimeout(()=>{
+      try { localStorage.setItem(FORGE_DRAFT_KEY,html); } catch { /* private window */ }
+    },250);
+    return ()=>window.clearTimeout(id);
+  },[html]);
+  useEffect(()=>{
+    const flush=()=>{ try { localStorage.setItem(FORGE_DRAFT_KEY,latestRef.current); } catch { /* private window */ } };
+    window.addEventListener('pagehide',flush);
+    return ()=>{ window.removeEventListener('pagehide',flush); flush(); };
+  },[]);
   return <><PageHead eyebrow="Round 3 · Artifact forge" title="HTML checker & preview" desc="Paste or load your single-file app. The checker explains errors in plain language and runs your app in a safe preview."/>
     <div className="alert info"><Laptop size={16} weight="duotone"/><span>This is a <b>checker, not an AI</b>: it reads your code and points out problems, but never writes code for you, so it does not count as an AI platform. Your draft stays in this browser until you submit it with your Round 3 entry.</span></div>
     <section className="panel"><ArtifactWorkbench value={html} onChange={setHtml} label="Your HTML file"/>

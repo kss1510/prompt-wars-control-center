@@ -22,19 +22,38 @@ function friendly(error) {
   return msg;
 }
 
+const SUBMISSION_LIGHT_COLS = [
+  'id', 'team_id', 'round_id', 'platform_id', 'title', 'prompt_text', 'output_text', 'notes',
+  'analysis_text', 'evidence_text', 'artifact_filename', 'demo_details', 'evidence_url', 'chat_url',
+  'initial_plan', 'revised_plan', 'risks_mitigation', 'status', 'rejection_reason',
+  'demo_verified', 'demo_verified_by', 'demo_verified_at', 'submitted_by', 'reviewed_by',
+  'created_at', 'updated_at', 'ai_status', 'ai_error', 'ai_model', 'ai_flagged', 'ai_scored_at'
+].join(',');
+
 /** Call one of this site's server functions (api/*.js on Vercel) with the user's session token. */
-async function callServer(supabase, path, body) {
+async function callServer(supabase, path, body, { timeoutMs } = {}) {
   const { data } = await supabase.auth.getSession();
+  const limit = timeoutMs ?? (path.includes('ai-score') ? 65_000 : 35_000);
+  const controller = typeof AbortController === 'function' ? new AbortController() : null;
+  const timer = controller ? setTimeout(() => controller.abort(), limit) : null;
   let res;
   try {
     res = await fetch(path, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${data?.session?.access_token || ''}` },
-      body: JSON.stringify(body)
+      body: JSON.stringify(body),
+      ...(controller ? { signal: controller.signal } : {})
     });
     const dateHdr = res.headers?.get?.('date');
     if (dateHdr) calibrateClock(dateHdr);
-  } catch { throw new Error('Network problem — check the Wi-Fi connection and try again.'); }
+  } catch (err) {
+    if (err?.name === 'AbortError') {
+      throw new Error('The request timed out — check the Wi-Fi connection and try again.');
+    }
+    throw new Error('Network problem — check the Wi-Fi connection and try again.');
+  } finally {
+    if (timer !== null) clearTimeout(timer);
+  }
   const json = await res.json().catch(() => ({}));
   if (!res.ok) throw Object.assign(new Error(json.error || `The server could not complete this (${res.status}).`), { status: res.status });
   return json;
@@ -56,12 +75,13 @@ export function createSupabaseApi(supabase) {
       signOut: () => supabase.auth.signOut()
     },
 
-    async loadAll(user) {
+    async loadAll(user, { includeHtml = true } = {}) {
+      const subCols = includeHtml ? '*' : SUBMISSION_LIGHT_COLS;
       const results = await Promise.all([
         supabase.from('profiles').select('id,full_name,email,role').eq('id', user.id).single(),
         supabase.from('teams').select('id,name,member_names,member_roles,created_at').order('name'),
         supabase.from('team_members').select('team_id,user_id,created_at').order('created_at'),
-        supabase.from('submissions').select('*').order('created_at', { ascending: false }),
+        supabase.from('submissions').select(subCols).order('created_at', { ascending: false }),
         supabase.from('scores').select('id,submission_id,criterion_index,points,feedback,scored_by,source,updated_at'),
         supabase.from('leaderboard_round_scores').select('team_id,team_name,round_id,points,scored'),
         supabase.from('event_settings').select('*').single(),
@@ -74,31 +94,81 @@ export function createSupabaseApi(supabase) {
       ]);
       for (const r of results) if (r.error) throw new Error(friendly(r.error));
       const [p, teams, memberships, submissions, scores, roundScores, settings, rounds, platforms, selections, briefs, chatConfigRows, chatMessages] = results.map(r => r.data);
-      let profiles = [];
-      let audit = [];
-      let teamFlags = [];
-      if (['host', 'judge'].includes(p.role)) {
-        profiles = await run(supabase.from('profiles').select('id,full_name,email,role').order('full_name'));
-        teamFlags = await run(supabase.from('team_flags').select('id,team_id,round_id,reason,flagged_by,created_at').order('created_at', { ascending: false }));
-      }
-      if (p.role === 'host') audit = await run(supabase.from('audit_log').select('*').order('created_at', { ascending: false }).limit(200));
-      // Judge notes are private (RLS: staff only) - teams simply get an empty list.
-      const judgeNotes = ['host', 'judge'].includes(p.role) ? await run(supabase.from('round_judge_notes').select('*').order('round_id')) : [];
+      const staff = ['host', 'judge'].includes(p.role);
+      const [profiles, teamFlags, audit, judgeNotes] = await Promise.all([
+        staff ? run(supabase.from('profiles').select('id,full_name,email,role').order('full_name')) : Promise.resolve([]),
+        staff ? run(supabase.from('team_flags').select('id,team_id,round_id,reason,flagged_by,created_at').order('created_at', { ascending: false })) : Promise.resolve([]),
+        p.role === 'host' ? run(supabase.from('audit_log').select('*').order('created_at', { ascending: false }).limit(200)) : Promise.resolve([]),
+        // Judge notes are private (RLS: staff only) - teams simply get an empty list.
+        staff ? run(supabase.from('round_judge_notes').select('*').order('round_id')) : Promise.resolve([])
+      ]);
       return { profile: p, teams, memberships, submissions, scores, roundScores, settings, rounds, platforms, selections, profiles, audit,
         briefs, judgeNotes, chatConfig: chatConfigRows?.[0] || null, chatMessages, teamFlags };
     },
 
-    subscribe(onChange) {
+    /** Targeted partial refresh for Realtime table changes to avoid 17-query reload storms. */
+    async loadTables(user, tables, currentData, opts = {}) {
+      if (!currentData?.profile || !tables?.length) return this.loadAll(user, opts);
+      const subCols = opts.includeHtml === false ? SUBMISSION_LIGHT_COLS : '*';
+      const set = new Set(tables);
+      const role = currentData.profile.role;
+      const staff = ['host', 'judge'].includes(role);
+      const host = role === 'host';
+      const need = new Set();
+      if (set.has('guardrail_messages')) need.add('chatMessages');
+      if (set.has('team_flags') && staff) need.add('teamFlags');
+      if (set.has('round_briefs')) need.add('briefs');
+      if (set.has('guardrail_config')) need.add('chatConfig');
+      if (set.has('ai_platforms')) need.add('platforms');
+      if (set.has('team_round_platforms')) need.add('selections');
+      if (set.has('rounds')) { need.add('rounds'); need.add('briefs'); need.add('chatConfig'); }
+      if (set.has('event_settings')) { need.add('settings'); need.add('scores'); need.add('roundScores'); }
+      if (set.has('teams') || set.has('team_members')) {
+        need.add('teams'); need.add('memberships'); need.add('roundScores');
+        if (staff) need.add('profiles');
+      }
+      if (set.has('submissions') || set.has('scores')) {
+        need.add('submissions'); need.add('scores'); need.add('roundScores');
+        if (host) need.add('audit');
+      }
+      if (!need.size) return currentData;
+      const queries = {
+        teams: () => run(supabase.from('teams').select('id,name,member_names,member_roles,created_at').order('name')),
+        memberships: () => run(supabase.from('team_members').select('team_id,user_id,created_at').order('created_at')),
+        submissions: () => run(supabase.from('submissions').select(subCols).order('created_at', { ascending: false })),
+        scores: () => run(supabase.from('scores').select('id,submission_id,criterion_index,points,feedback,scored_by,source,updated_at')),
+        roundScores: () => run(supabase.from('leaderboard_round_scores').select('team_id,team_name,round_id,points,scored')),
+        settings: () => run(supabase.from('event_settings').select('*').single()),
+        rounds: () => run(supabase.from('rounds').select('*').order('id')),
+        platforms: () => run(supabase.from('ai_platforms').select('id,name,is_active').order('name')),
+        selections: () => run(supabase.from('team_round_platforms').select('team_id,round_id,platform_id,selected_by,updated_at')),
+        briefs: () => run(supabase.from('round_briefs').select('*').order('round_id')),
+        chatConfig: async () => (await run(supabase.from('guardrail_config').select('*')))?.[0] || null,
+        chatMessages: () => run(supabase.from('guardrail_messages').select('id,team_id,role,content,created_at').order('id')),
+        profiles: () => run(supabase.from('profiles').select('id,full_name,email,role').order('full_name')),
+        teamFlags: () => run(supabase.from('team_flags').select('id,team_id,round_id,reason,flagged_by,created_at').order('created_at', { ascending: false })),
+        audit: () => run(supabase.from('audit_log').select('*').order('created_at', { ascending: false }).limit(200))
+      };
+      const keys = [...need];
+      const values = await Promise.all(keys.map(k => queries[k]()));
+      const patch = {};
+      keys.forEach((k, i) => { patch[k] = values[i]; });
+      return { ...currentData, ...patch };
+    },
+
+    subscribe(onChange, onStatus) {
       const channel = supabase.channel('prompt-wars-live');
       const handleEvent = payload => {
-        if (payload?.commit_timestamp) calibrateClock(payload.commit_timestamp);
+        if (payload?.commit_timestamp) {
+          calibrateClock(payload.commit_timestamp, { minThresholdMs: 5000, ignoreNegativeUnderMs: 8000 });
+        }
         onChange(payload);
       };
       for (const table of ['submissions', 'scores', 'teams', 'team_members', 'team_round_platforms', 'rounds', 'ai_platforms', 'event_settings',
         'round_briefs', 'guardrail_messages', 'guardrail_config', 'team_flags']) {
         channel.on('postgres_changes', { event: '*', schema: 'public', table }, handleEvent);
       }
-      channel.subscribe();
+      channel.subscribe(status => { onStatus?.(status); });
       return () => supabase.removeChannel(channel);
     },
 

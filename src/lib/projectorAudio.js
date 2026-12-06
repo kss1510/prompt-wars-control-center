@@ -340,6 +340,12 @@ export function createProjectorAudio() {
     },
     dispose() {
       this.muteAll();
+      for (const audio of players.values()) {
+        try {
+          audio.removeAttribute('src');
+          audio.load();
+        } catch { /* ignore */ }
+      }
       players.clear();
       if (audioCtx && typeof audioCtx.close === 'function') {
         audioCtx.close().catch(() => {});

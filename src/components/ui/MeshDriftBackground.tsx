@@ -313,14 +313,21 @@ export function MeshDriftBackground({ className = '' }: { className?: string }) 
     let raf = 0;
     let visible = document.visibilityState === 'visible';
     let inView = true;
+    let contextLost = false;
+    const motionQuery = window.matchMedia?.('(prefers-reduced-motion: reduce)');
+    let reducedMotion = Boolean(motionQuery?.matches);
     let disposed = false;
     const start = performance.now();
+    let lastDraw = 0;
 
     const resizeCanvas = () => {
       const bounds = canvas.getBoundingClientRect();
-      const dpr = Math.min(window.devicePixelRatio || 1, 2);
-      const width = Math.max(1, Math.round(bounds.width * dpr));
-      const height = Math.max(1, Math.round(bounds.height * dpr));
+      const dpr = Math.min(window.devicePixelRatio || 1, 1.5);
+      const rawW = Math.max(1, Math.round(bounds.width * dpr));
+      const rawH = Math.max(1, Math.round(bounds.height * dpr));
+      const pixelScale = Math.min(1, Math.sqrt(1_500_000 / Math.max(1, rawW * rawH)));
+      const width = Math.max(1, Math.round(rawW * pixelScale));
+      const height = Math.max(1, Math.round(rawH * pixelScale));
       if (canvas.width !== width || canvas.height !== height) {
         canvas.width = width;
         canvas.height = height;
@@ -329,19 +336,21 @@ export function MeshDriftBackground({ className = '' }: { className?: string }) 
     };
 
     const requestRender = () => {
-      if (!disposed && visible && inView && raf === 0) {
+      if (!disposed && !contextLost && visible && inView && raf === 0) {
         raf = requestAnimationFrame(render);
       }
     };
 
     function render(now: number) {
       raf = 0;
-      if (disposed || !visible || !inView) return;
-      resizeCanvas();
-      const seconds = (now - start) / 1000;
-      gl.uniform4f(uni.scene, canvas.width, canvas.height, seconds * 0.73, 4.0);
-      gl.drawArrays(gl.TRIANGLES, 0, 3);
-      requestRender();
+      if (disposed || contextLost || !visible || !inView) return;
+      if (lastDraw === 0 || now - lastDraw >= 32 || reducedMotion) {
+        lastDraw = now;
+        const seconds = (now - start) / 1000;
+        gl.uniform4f(uni.scene, canvas.width, canvas.height, seconds * 0.73, 4.0);
+        gl.drawArrays(gl.TRIANGLES, 0, 3);
+      }
+      if (!reducedMotion) requestRender();
     }
 
     const resizeObserver = new ResizeObserver(() => {
@@ -368,9 +377,30 @@ export function MeshDriftBackground({ className = '' }: { className?: string }) 
         raf = 0;
       }
     };
+    const onMotionChange = (e: MediaQueryListEvent) => {
+      reducedMotion = e.matches;
+      if (!reducedMotion) requestRender();
+      else if (raf !== 0) {
+        cancelAnimationFrame(raf);
+        raf = 0;
+      }
+    };
+    const onContextLost = (e: Event) => {
+      e.preventDefault();
+      contextLost = true;
+      if (raf !== 0) { cancelAnimationFrame(raf); raf = 0; }
+    };
+    const onContextRestored = () => {
+      contextLost = false;
+      requestRender();
+    };
     document.addEventListener('visibilitychange', onVisibilityChange);
+    motionQuery?.addEventListener?.('change', onMotionChange);
+    canvas.addEventListener('webglcontextlost', onContextLost);
+    canvas.addEventListener('webglcontextrestored', onContextRestored);
     window.addEventListener('resize', resizeCanvas);
 
+    resizeCanvas();
     requestRender();
 
     return () => {
@@ -379,6 +409,9 @@ export function MeshDriftBackground({ className = '' }: { className?: string }) 
       resizeObserver.disconnect();
       intersectionObserver.disconnect();
       document.removeEventListener('visibilitychange', onVisibilityChange);
+      motionQuery?.removeEventListener?.('change', onMotionChange);
+      canvas.removeEventListener('webglcontextlost', onContextLost);
+      canvas.removeEventListener('webglcontextrestored', onContextRestored);
       window.removeEventListener('resize', resizeCanvas);
       gl.deleteBuffer(buf);
       gl.deleteProgram(program);

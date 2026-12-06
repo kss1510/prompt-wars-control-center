@@ -44,27 +44,46 @@ export function CorporateBloomBackground({ className = '' }: { className?: strin
     let raf = 0;
     let disposed = false;
     let visible = document.visibilityState === 'visible';
+    let inView = true;
+    const motionQuery = window.matchMedia?.('(prefers-reduced-motion: reduce)');
+    let reducedMotion = Boolean(motionQuery?.matches);
     let lastNow = performance.now();
+    let lastDraw = 0;
     let elapsed = 0;
 
     el.style.backgroundImage = buildCorporateBloomBackground(0);
 
     const requestRender = () => {
-      if (!disposed && visible && raf === 0) {
+      if (!disposed && !reducedMotion && visible && inView && raf === 0) {
         raf = requestAnimationFrame(tick);
       }
     };
 
     function tick(now: number) {
       raf = 0;
-      if (disposed || !visible) return;
-      elapsed += Math.max(0, (now - lastNow) / 1000);
-      lastNow = now;
-      if (layerRef.current) {
-        layerRef.current.style.backgroundImage = buildCorporateBloomBackground(elapsed);
+      if (disposed || reducedMotion || !visible || !inView) return;
+      if (lastDraw === 0 || now - lastDraw >= 33) {
+        lastDraw = now;
+        elapsed += Math.min(0.1, Math.max(0, (now - lastNow) / 1000));
+        lastNow = now;
+        if (layerRef.current) {
+          layerRef.current.style.backgroundImage = buildCorporateBloomBackground(elapsed);
+        }
       }
       requestRender();
     }
+
+    const intersectionObserver = new IntersectionObserver(([entry]) => {
+      inView = entry?.isIntersecting ?? true;
+      if (inView) {
+        lastNow = performance.now();
+        requestRender();
+      } else if (raf !== 0) {
+        cancelAnimationFrame(raf);
+        raf = 0;
+      }
+    });
+    intersectionObserver.observe(el);
 
     const onVisibilityChange = () => {
       visible = document.visibilityState === 'visible';
@@ -76,14 +95,27 @@ export function CorporateBloomBackground({ className = '' }: { className?: strin
         raf = 0;
       }
     };
+    const onMotionChange = (e: MediaQueryListEvent) => {
+      reducedMotion = e.matches;
+      if (!reducedMotion) {
+        lastNow = performance.now();
+        requestRender();
+      } else if (raf !== 0) {
+        cancelAnimationFrame(raf);
+        raf = 0;
+      }
+    };
 
     document.addEventListener('visibilitychange', onVisibilityChange);
+    motionQuery?.addEventListener?.('change', onMotionChange);
     requestRender();
 
     return () => {
       disposed = true;
       cancelAnimationFrame(raf);
+      intersectionObserver.disconnect();
       document.removeEventListener('visibilitychange', onVisibilityChange);
+      motionQuery?.removeEventListener?.('change', onMotionChange);
     };
   }, []);
 
