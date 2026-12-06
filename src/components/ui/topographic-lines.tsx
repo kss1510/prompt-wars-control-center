@@ -81,6 +81,9 @@ export function TopographicLines({
   const timeRef = useRef(0);
   const boundsRef = useRef({ left: 0, top: 0 });
   const inView = useInView(containerRef, { amount: 'some' });
+  const inViewRef = useRef(inView);
+  inViewRef.current = inView;
+  const syncInViewRef = useRef<(() => void) | null>(null);
   const reduce = useReducedMotion();
 
   useEffect(() => {
@@ -366,14 +369,14 @@ export function TopographicLines({
     };
 
     const scheduleNext = () => {
-      if (!disposed && !reduce && visible && inView && raf === 0) {
+      if (!disposed && !reduce && visible && inViewRef.current && raf === 0) {
         raf = requestAnimationFrame(tick);
       }
     };
 
     function tick(now: number) {
       raf = 0;
-      if (disposed || !visible || !inView) return;
+      if (disposed || !visible || !inViewRef.current) return;
       if (lastDraw === 0 || now - lastDraw >= 32) {
         lastDraw = now;
         const dt = Math.min((now - lastNow) / 1000, 0.1);
@@ -387,6 +390,16 @@ export function TopographicLines({
       }
       scheduleNext();
     }
+
+    syncInViewRef.current = () => {
+      if (inViewRef.current && visible && !reduce) {
+        lastNow = performance.now();
+        scheduleNext();
+      } else if (raf !== 0) {
+        cancelAnimationFrame(raf);
+        raf = 0;
+      }
+    };
 
     const resizeObserver = new ResizeObserver(() => {
       updateSize();
@@ -415,11 +428,16 @@ export function TopographicLines({
 
     return () => {
       disposed = true;
+      syncInViewRef.current = null;
       cancelAnimationFrame(raf);
       resizeObserver.disconnect();
       document.removeEventListener('visibilitychange', onVisibility);
     };
-  }, [levels, speed, scale, lineColor, interactive, inView, reduce]);
+  }, [levels, speed, scale, lineColor, interactive, reduce]);
+
+  useEffect(() => {
+    syncInViewRef.current?.();
+  }, [inView]);
 
   return (
     <div

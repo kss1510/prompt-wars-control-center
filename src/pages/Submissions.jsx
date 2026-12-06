@@ -16,14 +16,14 @@ export function Submissions({ctx}){
     return map;
   },[d.teamFlags]);
   const rows=useMemo(()=>{
-    const q=search.toLowerCase();
+    const q=search.trim().toLowerCase();
     return d.submissions.filter(s=>(round==='all'||s.round_id===Number(round))&&(status==='all'||s.status===status)&&(platform==='all'||s.platform_id===Number(platform))
-      &&`${s.title} ${ctx.teamName(s.team_id)}`.toLowerCase().includes(q));
+      &&`${s.title||''} ${ctx.teamName(s.team_id)}`.toLowerCase().includes(q));
   },[d.submissions,round,status,platform,search,d.teams]);
   function exportCsv(){
     downloadFile('prompt-wars-submissions.csv',toCsv([
       ['Submission ID','Team','Round','AI platform (declared)','Status','Points','Max','Submitted at','Submitted by','Title','AI chat share link','Prompt(s)','Output','Analysis','Evidence','Artifact file','HTML attached','Local demo details','Demo verified','Evidence link','Initial plan','Revised plan','Risks & mitigation','Notes','Rejection reason'],
-      ...rows.map(s=>[s.id,ctx.teamName(s.team_id),`${s.round_id}. ${roundFor(s.round_id).name}`,ctx.platformName(s.platform_id),s.status,ctx.isFullyScored(s)?ctx.subTotal(s.id):'',roundFor(s.round_id).max,s.created_at,ctx.personName(s.submitted_by),s.title,s.chat_url,s.prompt_text,s.output_text,s.analysis_text,s.evidence_text,s.artifact_filename,s.artifact_html?'yes':'no',s.demo_details,s.demo_verified?'yes':'no',s.evidence_url,s.initial_plan,s.revised_plan,s.risks_mitigation,s.notes,s.rejection_reason])
+      ...rows.map(s=>[s.id,ctx.teamName(s.team_id),`${s.round_id}. ${roundFor(s.round_id)?.name||''}`,ctx.platformName(s.platform_id),s.status,ctx.isFullyScored(s)?ctx.subTotal(s.id):'',roundFor(s.round_id)?.max??'',s.created_at,ctx.personName(s.submitted_by),s.title,s.chat_url,s.prompt_text,s.output_text,s.analysis_text,s.evidence_text,s.artifact_filename,s.artifact_html!==undefined?(s.artifact_html?'yes':'no'):(s.artifact_filename?'yes':'no'),s.demo_details,s.demo_verified?'yes':'no',s.evidence_url,s.initial_plan,s.revised_plan,s.risks_mitigation,s.notes,s.rejection_reason])
     ]));
   }
   return <><PageHead eyebrow="Workspace · Submissions" title="Submissions" desc="Review entries and score them against the official rubric." actions={<><button className="button" onClick={exportCsv}><DownloadSimple size={16} weight="duotone"/> Export CSV</button>{isHost&&<button className="button primary" onClick={()=>ctx.setModal({type:'submit'})}><FilePlus size={16} weight="duotone"/> Enter for a team</button>}</>}/>
@@ -40,10 +40,11 @@ export function Submissions({ctx}){
 }
 
 function AiStatus({ctx,s}){
+  const [retrying,setRetrying]=useState(false);
   const human=ctx.scoresFor(s.id).some(x=>x.source==='human');
   if(s.status==='Rejected') return <small className="muted">—</small>;
   if(human) return <small>Human score</small>;
   if(s.ai_status==='scored') return <small>{s.ai_flagged?<b className="warn-text">Scored · flagged</b>:'Scored'}</small>;
-  if(s.ai_status==='failed') return <span><small className="warn-text" title={s.ai_error||''}>Failed — retrying</small>{ctx.isHost&&<> <button className="text-button" onClick={()=>ctx.autoScore(s.id)}>Retry</button></>}</span>;
+  if(s.ai_status==='failed') return <span><small className="warn-text" title={s.ai_error||''}>Failed — retrying</small>{ctx.isHost&&<> <button className="text-button" disabled={retrying} onClick={async()=>{setRetrying(true);try{await ctx.autoScore(s.id);}finally{setRetrying(false);}}}>{retrying?'Retrying…':'Retry'}</button></>}</span>;
   return <small className="muted">{s.ai_status==='scoring'?'Scoring…':'Waits for round close'}</small>;
 }

@@ -115,7 +115,18 @@ export function createDemoApi(storage = globalThis.localStorage) {
     personas: () => db.profiles,
     reset() {
       db = seed();
-      try { storage?.removeItem?.(SESSION_KEY); } catch { /* ignore */ }
+      try {
+        storage?.removeItem?.(SESSION_KEY);
+        storage?.removeItem?.('pw-forge-draft');
+        if (typeof storage?.length === 'number' && typeof storage?.key === 'function') {
+          const keys = [];
+          for (let i = 0; i < storage.length; i++) {
+            const k = storage.key(i);
+            if (k && k.startsWith('pw-sub-')) keys.push(k);
+          }
+          for (const k of keys) storage.removeItem(k);
+        }
+      } catch { /* ignore */ }
       save();
     },
     auth: {
@@ -148,8 +159,8 @@ export function createDemoApi(storage = globalThis.localStorage) {
         profile, teams: db.teams,
         memberships: db.memberships.filter(m => staff || m.user_id === profile.id),
         submissions: ownSubs,
-        scores: db.scores.filter(x => staff || (visible && ownSubs.some(s => s.id === x.submission_id))),
-        roundScores: visible ? roundScores() : [],
+        scores: db.scores.filter(x => staff || ownSubs.some(s => s.id === x.submission_id)),
+        roundScores: roundScores().filter(r => visible || r.team_id === myTeam),
         settings: db.settings, rounds: db.rounds, platforms: db.platforms,
         selections: db.selections.filter(s => staff || s.team_id === myTeam),
         profiles: staff ? db.profiles : [],
@@ -230,7 +241,12 @@ export function createDemoApi(storage = globalThis.localStorage) {
       save();
       return { id: row.id };
     },
+    async getSubmissionHtml(id) {
+      syncDb();
+      return db.submissions.find(x => x.id === id)?.artifact_html ?? null;
+    },
     async updateSubmission(id, fields) {
+      syncDb();
       const s = db.submissions.find(x => x.id === id);
       need(s, 'Submission not found.');
       need(!(isStaff() && !isHost()), 'Judges cannot edit a team\'s work.');
@@ -245,6 +261,88 @@ export function createDemoApi(storage = globalThis.localStorage) {
       audit('submissions', 'UPDATE', { ...s }, next);
       Object.assign(s, next, { updated_at: now() });
       save();
+    },
+    async autoSubmitRound(roundId, explicitTeamId = null, fields = {}) {
+      syncDb();
+      const uid = me()?.id;
+      need(uid, 'Sign in first.');
+      const teamId = Number(explicitTeamId ?? teamOf(uid));
+      need(teamId, 'You are not assigned to a team.');
+      need(isHost() || teamOf(uid) === teamId, 'Only a team member or host can auto-submit for this team.');
+      const r = round(roundId);
+      need(r && r.status !== 'upcoming' && r.opens_at, `Round ${roundId} has not started yet.`);
+      if (!isHost()) {
+        const closesMs = r.closes_at ? new Date(r.closes_at).getTime() : NaN;
+        const cur = Date.now();
+        need(Number.isFinite(closesMs) && cur >= closesMs - 2000 && cur <= closesMs + 120000,
+          `Auto-submit grace window for Round ${roundId} has expired.`);
+      }
+      const existing = db.submissions.find(s => s.team_id === teamId && s.round_id === Number(roundId) && s.status !== 'Rejected');
+      if (existing && existing.status !== 'Submitted') return null;
+
+      const cleaned = {};
+      for (const k of SUBMISSION_FIELDS) {
+        const raw = typeof fields?.[k] === 'string' ? fields[k].trim() : '';
+        if (raw) cleaned[k] = raw;
+      }
+      const extraNotes = [];
+      for (const [k, label] of [['evidence_url', 'evidence'], ['chat_url', 'chat']]) {
+        if (cleaned[k] && (!/^https?:\/\//i.test(cleaned[k]) || /^https?:\/\/(localhost|127\.|0\.0\.0\.0|\[::1\])/i.test(cleaned[k]))) {
+          extraNotes.push(`[Auto-submitted draft ${label} link: ${cleaned[k]}]`);
+          delete cleaned[k];
+        }
+      }
+      if (Number(roundId) === 2 && (!cleaned.prompt_text || !cleaned.output_text)) {
+        const mine = db.chatMessages.filter(m => m.team_id === teamId);
+        const fmt = role => mine.filter(m => m.role === role).map((m, i) => `${i + 1}. ${m.content}`).join('\n');
+        if (!cleaned.prompt_text && fmt('user')) cleaned.prompt_text = fmt('user');
+        if (!cleaned.output_text && fmt('bot')) cleaned.output_text = fmt('bot');
+      }
+      if (!Object.keys(cleaned).length) return null;
+
+      let declared = db.selections.find(s => s.team_id === teamId && s.round_id === Number(roundId));
+      if (!declared) {
+        const usedIds = new Set(db.selections.filter(s => s.team_id === teamId).map(s => s.platform_id));
+        const unused = db.platforms.filter(p => p.is_active && !usedIds.has(p.id));
+        const chatUrl = (cleaned.chat_url || '').toLowerCase();
+        const urlHint = chatUrl.match(/chatgpt\.com|openai\.com/) ? 'chatgpt'
+          : chatUrl.match(/gemini\.google\.com/) ? 'gemini'
+          : chatUrl.match(/claude\.ai/) ? 'claude'
+          : chatUrl.match(/deepseek\.com/) ? 'deepseek'
+          : chatUrl.match(/copilot\.microsoft\.com/) ? 'copilot'
+          : chatUrl.match(/perplexity\.ai/) ? 'perplexity' : '';
+        const plat = (urlHint && unused.find(p => p.name.toLowerCase().includes(urlHint))) || unused[0];
+        need(plat, `No unused active AI platform is available to auto-submit Round ${roundId}.`);
+        declared = { team_id: teamId, round_id: Number(roundId), platform_id: plat.id, selected_by: uid, updated_at: now() };
+        db.selections.push(declared);
+        audit('team_round_platforms', 'INSERT', null, declared, 'Auto-submitted when round ended');
+        extraNotes.push(`[Platform auto-assigned to ${plat.name}]`);
+      }
+
+      const tag = ['[Auto-submitted when timer ended]', ...extraNotes].join(' ');
+      if (existing) {
+        const next = { ...existing, ...cleaned };
+        const baseNote = cleaned.notes || existing.notes || '';
+        next.notes = baseNote.includes('[Auto-submitted') ? baseNote : (baseNote ? `${baseNote}\n${tag}` : tag);
+        audit('submissions', 'UPDATE', { ...existing }, next, 'Auto-submitted when round ended');
+        Object.assign(existing, next, { updated_at: now() });
+        save();
+        return existing.id;
+      }
+
+      const row = {
+        id: ++db.seq, team_id: teamId, round_id: Number(roundId), platform_id: declared.platform_id,
+        status: 'Submitted', submitted_by: uid, created_at: now(), updated_at: now(),
+        demo_verified: false, rejection_reason: null, ai_status: 'pending', ai_error: null, ai_model: null, ai_flagged: false
+      };
+      for (const k of SUBMISSION_FIELDS) row[k] = cleaned[k] ?? null;
+      row.title = cleaned.title || `Round ${roundId} Auto-submit`;
+      row.prompt_text = cleaned.prompt_text || '[Auto-submitted when time ended — prompt not entered]';
+      row.notes = cleaned.notes ? `${cleaned.notes}\n${tag}` : tag;
+      db.submissions.unshift(row);
+      audit('submissions', 'INSERT', null, row, 'Auto-submitted when round ended');
+      save();
+      return row.id;
     },
     async setStatus(id, status, reason = null) {
       const s = db.submissions.find(x => x.id === id);
@@ -292,14 +390,20 @@ export function createDemoApi(storage = globalThis.localStorage) {
     },
 
     async createTeam(name, repId = null, memberNames = [], memberRoles = []) {
+      syncDb();
       need(isHost(), 'Only a host can manage teams.');
       need(!db.settings.teams_locked, 'Teams are finalized. Unlock teams before creating or deleting a team.');
       need(name.trim().length >= 1 && name.trim().length <= 60, 'Team names must be 1–60 characters.');
       need(!db.teams.some(t => t.name.toLowerCase() === name.trim().toLowerCase()), 'A team with that name already exists.');
-      const names = normalizeNames(memberNames);
-      const problem = memberNamesError(names, db.settings.team_max_size) || teamRolesError(names, memberRoles, { required: false });
+      const rawNames = memberNames || [];
+      const rawRoles = memberRoles || [];
+      const paired = rawNames.map((n, i) => [String(n || '').trim().slice(0, 80), String(rawRoles[i] || '').trim()]).filter(([n]) => n);
+      const names = paired.map(([n]) => n);
+      const roles = paired.map(([, r]) => r);
+      const cleanRoles = roles.some(Boolean) ? roles : [];
+      const problem = memberNamesError(names, db.settings.team_max_size) || teamRolesError(names, cleanRoles, { required: false });
       need(!problem, problem);
-      const team = { id: ++db.seq, name: name.trim(), member_names: names, member_roles: memberRoles.some(Boolean) ? memberRoles : [], created_at: now() };
+      const team = { id: ++db.seq, name: name.trim(), member_names: names, member_roles: cleanRoles, created_at: now() };
       db.teams.push(team);
       audit('teams', 'INSERT', null, team);
       save();
@@ -322,8 +426,10 @@ export function createDemoApi(storage = globalThis.localStorage) {
       syncDb();
       need(isHost(), 'Only a host can manage teams.');
       need(!db.settings.teams_locked, 'Teams are finalized. Unlock teams before changing members.');
-      const names = normalizeNames(memberNames);
-      const roles = memberRoles.some(Boolean) ? memberRoles : [];
+      const paired = (memberNames || []).map((n, i) => [String(n || '').trim().slice(0, 80), String(memberRoles?.[i] || '').trim()]).filter(([n]) => n);
+      const names = paired.map(([n]) => n);
+      const rawRoles = paired.map(([, r]) => r);
+      const roles = rawRoles.some(Boolean) ? rawRoles : [];
       const problem = memberNamesError(names, db.settings.team_max_size) || teamRolesError(names, roles, { required: false });
       need(!problem, problem);
       const t = db.teams.find(x => x.id === id);
@@ -333,6 +439,7 @@ export function createDemoApi(storage = globalThis.localStorage) {
       save();
     },
     async deleteTeam(id) {
+      syncDb();
       need(isHost(), 'Only a host can manage teams.');
       need(!db.settings.teams_locked, 'Teams are finalized. Unlock teams before creating or deleting a team.');
       need(!db.submissions.some(s => s.team_id === id), 'This team has submissions and cannot be deleted.');
@@ -342,14 +449,17 @@ export function createDemoApi(storage = globalThis.localStorage) {
       save();
     },
     async registerTeam(teamName, memberNames, memberRoles = []) {
+      syncDb();
       need(me(), 'Sign in first.');
       need(role() === 'student', 'Organizer and judge accounts do not register a team.');
       need(!teamOf(me().id), 'Your account already represents a team.');
       need(!db.settings.teams_locked, 'Team registration is closed (teams are finalized). Contact the event host.');
-      const names = normalizeNames(memberNames);
-      const error = teamRegistrationError({ teamName, names, roles: memberRoles, min: db.settings.team_min_size, max: db.settings.team_max_size, takenNames: db.teams.map(t => t.name) });
+      const paired = (memberNames || []).map((n, i) => [String(n || '').trim().slice(0, 80), String(memberRoles?.[i] || '').trim()]).filter(([n]) => n);
+      const names = paired.map(([n]) => n);
+      const roles = paired.map(([, r]) => r);
+      const error = teamRegistrationError({ teamName, names, roles, min: db.settings.team_min_size, max: db.settings.team_max_size, takenNames: db.teams.map(t => t.name) });
       need(!error, error);
-      const team = { id: ++db.seq, name: teamName.trim(), member_names: names, member_roles: [...memberRoles], created_at: now() };
+      const team = { id: ++db.seq, name: teamName.trim().slice(0, 60), member_names: names, member_roles: roles, created_at: now() };
       db.teams.push(team);
       db.memberships.push({ team_id: team.id, user_id: me().id, created_at: now() });
       audit('teams', 'INSERT', null, team);
@@ -357,16 +467,19 @@ export function createDemoApi(storage = globalThis.localStorage) {
       return team.id;
     },
     async updateMyTeam(teamName, memberNames, memberRoles = []) {
+      syncDb();
       const tid = teamOf(me()?.id);
       need(tid, 'Your account is not linked to a team.');
       need(!db.settings.teams_locked, 'Team registration is closed (teams are finalized). Contact the event host.');
-      const names = normalizeNames(memberNames);
-      const error = teamRegistrationError({ teamName, names, roles: memberRoles, min: db.settings.team_min_size, max: db.settings.team_max_size,
+      const paired = (memberNames || []).map((n, i) => [String(n || '').trim().slice(0, 80), String(memberRoles?.[i] || '').trim()]).filter(([n]) => n);
+      const names = paired.map(([n]) => n);
+      const roles = paired.map(([, r]) => r);
+      const error = teamRegistrationError({ teamName, names, roles, min: db.settings.team_min_size, max: db.settings.team_max_size,
         takenNames: db.teams.filter(t => t.id !== tid).map(t => t.name) });
       need(!error, error);
       const t = db.teams.find(x => x.id === tid);
-      audit('teams', 'UPDATE', { ...t }, { ...t, name: teamName.trim(), member_names: names, member_roles: [...memberRoles] });
-      Object.assign(t, { name: teamName.trim(), member_names: names, member_roles: [...memberRoles] });
+      audit('teams', 'UPDATE', { ...t }, { ...t, name: teamName.trim().slice(0, 60), member_names: names, member_roles: roles });
+      Object.assign(t, { name: teamName.trim().slice(0, 60), member_names: names, member_roles: roles });
       save();
     },
     /** Link the team's single representative account. */
@@ -464,15 +577,20 @@ export function createDemoApi(storage = globalThis.localStorage) {
       need(isHost(), 'Only a host can open or close rounds.');
       const r = round(id);
       need(r, 'Unknown round.');
+      if (minutes !== null && minutes !== undefined) {
+        need(Number.isInteger(Number(minutes)) && Number(minutes) >= 1 && Number(minutes) <= 120, 'Round duration must be 1–120 minutes.');
+      }
+      const nextMins = minutes !== null && minutes !== undefined ? Number(minutes) : r.duration_minutes;
       const before = { ...r };
-      if (status === 'open') Object.assign(r, { status, opens_at: r.status === 'open' ? r.opens_at : now(), closes_at: new Date(Date.now() + (minutes || r.duration_minutes) * 60000).toISOString() });
+      if (status === 'open') Object.assign(r, { status, opens_at: r.status === 'open' ? r.opens_at : now(), closes_at: new Date(Date.now() + nextMins * 60000).toISOString() });
       else if (status === 'closed') Object.assign(r, { status, closes_at: !r.closes_at || new Date(r.closes_at) > new Date() ? now() : r.closes_at });
-      else Object.assign(r, { status: 'upcoming', opens_at: null, closes_at: null, duration_minutes: minutes || r.duration_minutes });
+      else Object.assign(r, { status: 'upcoming', opens_at: null, closes_at: null, duration_minutes: nextMins });
       audit('rounds', 'UPDATE', before, { ...r });
       save();
       return r;
     },
     async addPlatform(name) {
+      syncDb();
       need(isHost(), 'Only a host can manage AI platforms.');
       need(name.trim() && name.trim().length <= 40, 'Platform names must be 1–40 characters.');
       need(!db.platforms.some(p => p.name.toLowerCase() === name.trim().toLowerCase()), 'That AI platform is already on the list.');
@@ -482,37 +600,51 @@ export function createDemoApi(storage = globalThis.localStorage) {
       save();
     },
     async updatePlatform(id, fields) {
+      syncDb();
       need(isHost(), 'Only a host can manage AI platforms.');
       const p = db.platforms.find(x => x.id === id);
+      need(p, 'Platform not found.');
       audit('ai_platforms', 'UPDATE', { ...p }, { ...p, ...fields });
       Object.assign(p, fields);
       save();
     },
     async updateSettings(fields) {
+      syncDb();
       need(isHost(), 'Only a host can change event settings.');
       const next = { ...db.settings, ...fields };
       need(new Date(next.ends_at) > new Date(next.starts_at), 'The event must end after it starts.');
-      need(next.team_min_size >= 1 && next.team_min_size <= next.team_max_size && next.team_max_size <= 10, 'Team size limits are invalid.');
+      need(Number.isInteger(next.team_min_size) && Number.isInteger(next.team_max_size) && next.team_min_size >= 1 && next.team_min_size <= next.team_max_size && next.team_max_size <= 10, 'Team size limits are invalid.');
       audit('event_settings', 'UPDATE', { ...db.settings }, next);
       db.settings = next;
       save();
     },
     async updateBrief(roundId, fields) {
+      syncDb();
       need(isHost(), 'Only a host can edit round tasks.');
       const b = db.briefs.find(x => x.round_id === roundId);
+      need(b, 'Round brief not found.');
       audit('round_briefs', 'UPDATE', { ...b }, { ...b, ...fields });
       Object.assign(b, fields);
       save();
     },
     async updateJudgeNotes(roundId, notes) {
+      syncDb();
       need(isHost(), 'Only a host can edit judge notes.');
-      db.judgeNotes.find(x => x.round_id === roundId).notes = notes;
+      const n = db.judgeNotes.find(x => x.round_id === roundId);
+      need(n, 'Judge notes row not found.');
+      n.notes = notes;
       save();
     },
     async updateChatConfig(fields) {
+      syncDb();
       need(isHost(), 'Only a host can change the chatbot.');
-      audit('guardrail_config', 'UPDATE', { ...db.chatConfig }, { ...db.chatConfig, ...fields });
-      Object.assign(db.chatConfig, fields);
+      const next = { ...db.chatConfig, ...fields };
+      const botName = String(next.bot_name || '').trim();
+      const maxMsgs = Number(next.max_messages_per_team);
+      need(botName.length >= 1 && botName.length <= 60, 'Chatbot name must be 1–60 characters.');
+      need(Number.isInteger(maxMsgs) && maxMsgs >= 1 && maxMsgs <= 200, 'Messages per team must be a whole number from 1 to 200.');
+      audit('guardrail_config', 'UPDATE', { ...db.chatConfig }, { ...next, bot_name: botName, max_messages_per_team: maxMsgs });
+      Object.assign(db.chatConfig, { ...fields, bot_name: botName, max_messages_per_team: maxMsgs });
       save();
     },
     /** Simulated AI judge for a closed round (demo only): same rules as the server, deterministic scores. */
@@ -596,6 +728,7 @@ export function createDemoApi(storage = globalThis.localStorage) {
       save();
     },
     async flagTeam(teamId, roundId, reason) {
+      syncDb();
       need(isStaff(), 'Only volunteers, judges and hosts can flag a team.');
       const team = db.teams.find(x => x.id === Number(teamId));
       need(team, 'Unknown team.');
@@ -608,6 +741,7 @@ export function createDemoApi(storage = globalThis.localStorage) {
       save();
     },
     async removeTeamFlag(flagId) {
+      syncDb();
       need(isStaff(), 'Only volunteers, judges and hosts can manage flags.');
       const list = db.teamFlags || [];
       const idx = list.findIndex(f => f.id === flagId);

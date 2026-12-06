@@ -256,48 +256,68 @@ export function WavesShaderBackground({ className = '' }: { className?: string }
     const gl = canvas.getContext('webgl', { antialias: false });
     if (!gl) return;
 
-    const compile = (type: number, src: string) => {
-      const s = gl.createShader(type)!;
-      gl.shaderSource(s, src);
-      gl.compileShader(s);
-      return s;
+    let program: WebGLProgram | null = null;
+    let buf: WebGLBuffer | null = null;
+    let uni: {
+      colors: WebGLUniformLocation | null;
+      scene: WebGLUniformLocation | null;
+      shape: WebGLUniformLocation | null;
+      surface: WebGLUniformLocation | null;
+      finish: WebGLUniformLocation | null;
+      transform: WebGLUniformLocation | null;
+      space: WebGLUniformLocation | null;
+      cursor: WebGLUniformLocation | null;
+    } = { colors: null, scene: null, shape: null, surface: null, finish: null, transform: null, space: null, cursor: null };
+
+    const initGL = () => {
+      const compile = (type: number, src: string) => {
+        const s = gl.createShader(type);
+        if (!s) return null;
+        gl.shaderSource(s, src);
+        gl.compileShader(s);
+        return s;
+      };
+      const nextProgram = gl.createProgram();
+      const vs = compile(gl.VERTEX_SHADER, VERT);
+      const fs = compile(gl.FRAGMENT_SHADER, FRAG);
+      if (!nextProgram || !vs || !fs) return false;
+      gl.attachShader(nextProgram, vs);
+      gl.attachShader(nextProgram, fs);
+      gl.linkProgram(nextProgram);
+      gl.deleteShader(vs);
+      gl.deleteShader(fs);
+      gl.useProgram(nextProgram);
+
+      const nextBuf = gl.createBuffer();
+      gl.bindBuffer(gl.ARRAY_BUFFER, nextBuf);
+      gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 3, -1, -1, 3]), gl.STATIC_DRAW);
+      const loc = gl.getAttribLocation(nextProgram, 'a_position');
+      gl.enableVertexAttribArray(loc);
+      gl.vertexAttribPointer(loc, 2, gl.FLOAT, false, 0, 0);
+
+      program = nextProgram;
+      buf = nextBuf;
+      uni = {
+        colors: gl.getUniformLocation(nextProgram, 'u_colors'),
+        scene: gl.getUniformLocation(nextProgram, 'u_scene'),
+        shape: gl.getUniformLocation(nextProgram, 'u_shape'),
+        surface: gl.getUniformLocation(nextProgram, 'u_surface'),
+        finish: gl.getUniformLocation(nextProgram, 'u_finish'),
+        transform: gl.getUniformLocation(nextProgram, 'u_transform'),
+        space: gl.getUniformLocation(nextProgram, 'u_space'),
+        cursor: gl.getUniformLocation(nextProgram, 'u_cursor')
+      };
+
+      gl.uniform3fv(uni.colors, WAVES_COLORS);
+      gl.uniform4f(uni.shape, 1.32, 0.49, 0.84, 0.01);
+      gl.uniform4f(uni.surface, 1.73, 1.08, 0.07, 2.00);
+      gl.uniform4f(uni.finish, 2.27, 0.00, 0.040, 0.35);
+      gl.uniform4f(uni.transform, 4984.0, 3.37, 0.40, 1.0);
+      gl.uniform4f(uni.space, -0.13, 0.05, 0.0, 0.0);
+      gl.uniform4f(uni.cursor, 0.0, 3.0, 0.54, 0.56);
+      return true;
     };
-
-    const program = gl.createProgram()!;
-    const vs = compile(gl.VERTEX_SHADER, VERT);
-    const fs = compile(gl.FRAGMENT_SHADER, FRAG);
-    gl.attachShader(program, vs);
-    gl.attachShader(program, fs);
-    gl.linkProgram(program);
-    gl.deleteShader(vs);
-    gl.deleteShader(fs);
-    gl.useProgram(program);
-
-    const buf = gl.createBuffer();
-    gl.bindBuffer(gl.ARRAY_BUFFER, buf);
-    gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 3, -1, -1, 3]), gl.STATIC_DRAW);
-    const loc = gl.getAttribLocation(program, 'a_position');
-    gl.enableVertexAttribArray(loc);
-    gl.vertexAttribPointer(loc, 2, gl.FLOAT, false, 0, 0);
-
-    const uni = {
-      colors: gl.getUniformLocation(program, 'u_colors'),
-      scene: gl.getUniformLocation(program, 'u_scene'),
-      shape: gl.getUniformLocation(program, 'u_shape'),
-      surface: gl.getUniformLocation(program, 'u_surface'),
-      finish: gl.getUniformLocation(program, 'u_finish'),
-      transform: gl.getUniformLocation(program, 'u_transform'),
-      space: gl.getUniformLocation(program, 'u_space'),
-      cursor: gl.getUniformLocation(program, 'u_cursor')
-    };
-
-    gl.uniform3fv(uni.colors, WAVES_COLORS);
-    gl.uniform4f(uni.shape, 1.32, 0.49, 0.84, 0.01);
-    gl.uniform4f(uni.surface, 1.73, 1.08, 0.07, 2.00);
-    gl.uniform4f(uni.finish, 2.27, 0.00, 0.040, 0.35);
-    gl.uniform4f(uni.transform, 4984.0, 3.37, 0.40, 1.0);
-    gl.uniform4f(uni.space, -0.13, 0.05, 0.0, 0.0);
-    gl.uniform4f(uni.cursor, 0.0, 3.0, 0.54, 0.56);
+    if (!initGL()) return;
 
     let raf = 0;
     let visible = document.visibilityState === 'visible';
@@ -378,6 +398,9 @@ export function WavesShaderBackground({ className = '' }: { className?: string }
     };
     const onContextRestored = () => {
       contextLost = false;
+      if (!initGL()) return;
+      gl.viewport(0, 0, canvas.width, canvas.height);
+      lastDraw = 0;
       requestRender();
     };
     document.addEventListener('visibilitychange', onVisibilityChange);

@@ -5,18 +5,23 @@ import { readinessChecks, isRoundAccepting, roundFor, normalizeNames, teamRegist
 import { useDeadlineTick } from '../lib/clock';
 import { PageHead, Stat, Empty, StatusBadge, RoundState, Field } from '../components/ui';
 import { PlatformPicker } from '../components/PlatformPicker';
-import { ArrowUpRight, CaretDown, CheckCircle, ClipboardText, FilePlus, Pulse, Trophy, UserCheck, Users, WarningCircle } from '@phosphor-icons/react';
+import { ArrowUpRight, CaretDown, CheckCircle, ClipboardText, Eye, EyeSlash, FilePlus, Pulse, Trophy, UserCheck, Users, WarningCircle } from '@phosphor-icons/react';
 
 export function Overview({ctx}){
-  const {d,profile,isHost,isStaff}=ctx;
+  const {d,profile,api,act,saving,isHost,isStaff,myTeamId}=ctx;
   const first=profile?.full_name?.split(' ')[0];
+  const hidden=!d.settings.leaderboard_visible;
+  const studentHidden=hidden&&!isStaff;
+  const previewBoard=studentHidden?(myTeamId?ctx.board.filter(t=>t.id===myTeamId):[]):ctx.board.slice(0,5);
   return <>
     <PageHead eyebrow="Event dashboard" title={`Welcome${first?', '+first:''}`} desc="Track the four rounds, your submissions and the standings."
       actions={!isStaff&&ctx.myTeamId?<button className="button primary" onClick={()=>ctx.setModal({type:'submit'})}><FilePlus size={16} weight="duotone"/> New submission</button>:null}/>
     {isHost&&<HostReadiness ctx={ctx}/>}
     {isStaff?<StaffSummary ctx={ctx}/>:<MyTeam ctx={ctx}/>}
-    <section className="panel"><div className="panel-title"><div><h2>Leaderboard preview</h2><p className="muted">Only fully scored, non-rejected submissions count.</p></div><button className="text-button" onClick={()=>ctx.setPage('leaderboard')}>Full leaderboard <ArrowUpRight size={15} weight="duotone"/></button></div>
-      {d.settings.leaderboard_visible||isStaff?<MiniBoard board={ctx.board.slice(0,5)}/>:<Empty text="Standings are hidden by the host until the results announcement."/>}</section>
+    <section className="panel"><div className="panel-title"><div><h2>Leaderboard preview</h2><p className="muted">Only fully scored, non-rejected submissions count.</p></div><div className="head-actions">{isHost&&<button className="button small" disabled={saving} onClick={()=>act(()=>api.updateSettings({leaderboard_visible:hidden}),hidden?'Leaderboard scores are now visible to everyone.':'Leaderboard hidden from students — teams can still view their own scores.')}>{hidden?<><Eye size={14} weight="duotone"/> Show scores</>:<><EyeSlash size={14} weight="duotone"/> Hide scores</>}</button>}<button className="text-button" onClick={()=>ctx.setPage('leaderboard')}>Full leaderboard <ArrowUpRight size={15} weight="duotone"/></button></div></div>
+      {studentHidden&&<div className="alert info">{myTeamId?'Leaderboard scores have been hidden by the host. Only your team’s scores are shown below.':'Leaderboard scores have been hidden by the host until the results announcement.'}</div>}
+      {hidden&&isStaff&&<div className="alert info">Hidden from students right now — teams only see their own scores.</div>}
+      {(!studentHidden||myTeamId)&&<MiniBoard board={previewBoard} hideRank={studentHidden}/>}</section>
   </>;
 }
 
@@ -92,7 +97,7 @@ function StaffSummary({ctx}){
       <section className="panel"><div className="panel-title"><div><h2>Rounds</h2><p className="muted">Submissions per round · cumulative points</p></div><button className="text-button" onClick={()=>ctx.setPage('tracker')}>Round tracker <ArrowUpRight size={15} weight="duotone"/></button></div>
         <div className="round-list">{ROUNDS.map(r=>{const n=active.filter(s=>s.round_id===r.id).length;return <div className="round-row" key={r.id}><span className="round-number">{String(r.id)}</span><div><b>{r.name}</b><p className="muted">{n}/{d.teams.length} teams submitted · <RoundState round={ctx.roundRow(r.id)}/></p></div><strong>{r.max} pts</strong></div>;})}</div></section>
       <section className="panel"><div className="panel-title"><div><h2>Judging queue</h2><p className="muted">Oldest first</p></div></div>
-        {[...awaiting].reverse().slice(0,6).map(s=><button className="activity-row as-button" key={s.id} onClick={()=>ctx.setModal({type:'review',submissionId:s.id})}><span className="activity-icon"><Pulse size={16} weight="duotone"/></span><div><b>{ctx.teamName(s.team_id)}</b><p className="muted">Round {s.round_id} · {roundFor(s.round_id).name} · {ctx.platformName(s.platform_id)}</p></div><StatusBadge status={s.status}/></button>)}
+        {[...awaiting].reverse().slice(0,6).map(s=><button className="activity-row as-button" key={s.id} onClick={()=>ctx.setModal({type:'review',submissionId:s.id})}><span className="activity-icon"><Pulse size={16} weight="duotone"/></span><div><b>{ctx.teamName(s.team_id)}</b><p className="muted">Round {s.round_id} · {roundFor(s.round_id)?.name||''} · {ctx.platformName(s.platform_id)}</p></div><StatusBadge status={s.status}/></button>)}
         {!awaiting.length&&<Empty text="Nothing waiting for judges."/>}</section>
     </div>
   </>;
@@ -127,7 +132,7 @@ function MyTeam({ctx}){
   </>;
 }
 
-function MiniBoard({board}){return <div className="table-wrap"><table><thead><tr><th>Rank</th><th>Team</th><th>Points</th><th>Progress</th></tr></thead><tbody>{board.map(t=><tr key={t.id}><td>{String(t.rank)}{t.tied&&<small> (tied)</small>}</td><td><span className="team-name-ellipsis" title={t.name}>{t.name}</span></td><td><b>{t.score} / {MAX_TOTAL}</b></td><td><div className="progress"><span style={{width:`${Math.min(100,t.score/MAX_TOTAL*100)}%`}}/></div></td></tr>)}{!board.length&&<tr><td colSpan="4"><Empty text="No teams yet."/></td></tr>}</tbody></table></div>}
+function MiniBoard({board,hideRank=false}){return <div className="table-wrap"><table><thead><tr><th>Rank</th><th>Team</th><th>Points</th><th>Progress</th></tr></thead><tbody>{board.map(t=><tr key={t.id}><td>{hideRank?'—':<>{String(t.rank)}{t.tied&&<small> (tied)</small>}</>}</td><td><span className="team-name-ellipsis" title={t.name}>{t.name}</span></td><td><b>{t.score} / {MAX_TOTAL}</b></td><td><div className="progress"><span style={{width:`${Math.min(100,t.score/MAX_TOTAL*100)}%`}}/></div></td></tr>)}{!board.length&&<tr><td colSpan="4"><Empty text="No teams yet."/></td></tr>}</tbody></table></div>}
 export { MiniBoard };
 
 /** Shown to a signed-in representative whose team is not registered yet. */
@@ -143,6 +148,7 @@ function RegisterTeam({ctx}){
   const {names,roles}=rosterArrays(rows);
   async function register(e){
     e?.preventDefault();
+    if(saving) return;
     const error=teamRegistrationError({teamName,names,roles,min,max,takenNames:d.teams.map(t=>t.name)});
     setProblem(error||'');
     if(error) return;
@@ -181,6 +187,7 @@ function TeamDetails({ctx,team,names,roles}){
   const draft=rosterArrays(rows);
   async function save(e){
     e.preventDefault();
+    if(saving) return;
     const error=teamRegistrationError({teamName,names:draft.names,roles:draft.roles,min,max,takenNames:d.teams.filter(t=>t.id!==team.id).map(t=>t.name)});
     setProblem(error||'');
     if(error) return;

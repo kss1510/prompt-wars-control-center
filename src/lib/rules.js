@@ -269,11 +269,31 @@ export const toCsv = rows => rows.map(row => row.map(csvCell).join(',')).join('\
  * Parse roster CSV: one line per participant, "team,name,email" (header optional). Put the email
  * only on the team representative's line — that is the one account that signs in and submits.
  */
+function splitCsvLine(line) {
+  const out = [];
+  let cur = '';
+  let inQuotes = false;
+  for (let i = 0; i < line.length; i++) {
+    const ch = line[i];
+    if (ch === '"') {
+      if (inQuotes && line[i + 1] === '"') { cur += '"'; i++; }
+      else inQuotes = !inQuotes;
+    } else if (ch === ',' && !inQuotes) {
+      out.push(cur.trim());
+      cur = '';
+    } else {
+      cur += ch;
+    }
+  }
+  out.push(cur.trim());
+  return out;
+}
+
 export function parseRosterCsv(text) {
   const rows = [];
   const errors = [];
   text.split(/\r?\n/).map(l => l.trim()).filter(Boolean).forEach((line, i) => {
-    const cells = line.split(',').map(c => c.trim().replace(/^"|"$/g, ''));
+    const cells = splitCsvLine(line);
     if (i === 0 && /^team$/i.test(cells[0]) && /^name$/i.test(cells[1] || '')) return;
     const [team, name, email] = cells;
     if (!team || !name) { errors.push(`Line ${i + 1}: expected "team,name,email" (email only for the representative).`); return; }

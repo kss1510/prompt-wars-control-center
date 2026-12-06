@@ -7,3 +7,11 @@ export function readForgeDraft() {
     return '';
   }
 }
+
+export function clearForgeDraft() {
+  try {
+    localStorage.removeItem(FORGE_DRAFT_KEY);
+  } catch {
+    /* ignore */
+  }
+}

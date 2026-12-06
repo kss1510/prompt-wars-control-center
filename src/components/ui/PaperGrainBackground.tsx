@@ -34,6 +34,8 @@ export function PaperGrainBackground() {
         rotation={0}
         offsetX={0}
         offsetY={0}
+        minPixelRatio={1}
+        maxPixelCount={1500000}
         style={{ width: '100%', height: '100%' }}
       />
       {/* Soft center readability veil */}

@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useId } from 'react';
 import { motion } from 'framer-motion';
 
 export interface LimelightNavItem {
@@ -22,6 +22,7 @@ export function LimelightNav({
   ariaLabel = 'View navigation',
   className = ''
 }: LimelightNavProps) {
+  const scopeId = useId();
   return (
     <div
       className={`limelight-nav ${className}`.trim()}
@@ -42,7 +43,7 @@ export function LimelightNav({
           >
             {isActive && (
               <motion.span
-                layoutId="limelight-spotlight"
+                layoutId={`limelight-spotlight-${scopeId}`}
                 className="limelight-beam-wrap"
                 transition={{ type: 'spring', stiffness: 420, damping: 32 }}
                 aria-hidden="true"

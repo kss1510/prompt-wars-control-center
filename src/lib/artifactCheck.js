@@ -17,10 +17,24 @@ const BUILTIN_GLOBALS = new Set([
   'history', 'location', 'navigator', 'console', 'eval', 'structuredClone', 'atob', 'btoa'
 ]);
 
+const ATTR_REGEX_CACHE = new Map();
 const attr = (attrs, name) => {
-  const m = new RegExp(`\\b${name}\\s*=\\s*("([^"]*)"|'([^']*)'|([^\\s>]+))`, 'i').exec(attrs || '');
+  if (!attrs) return null;
+  let re = ATTR_REGEX_CACHE.get(name);
+  if (!re) {
+    re = new RegExp(`(?:^|[\\s"'/])${name}\\s*=\\s*("([^"]*)"|'([^']*)'|([^\\s>]+))`, 'i');
+    ATTR_REGEX_CACHE.set(name, re);
+  }
+  const m = re.exec(attrs);
   return m ? (m[2] ?? m[3] ?? m[4]) : null;
 };
+
+const decodeHtmlEntities = str => String(str || '')
+  .replace(/&quot;/g, '"')
+  .replace(/&#39;|&#x27;|&apos;/g, "'")
+  .replace(/&lt;/g, '<')
+  .replace(/&gt;/g, '>')
+  .replace(/&amp;/g, '&');
 
 const isRemoteUrl = url => /^(https?:)?\/\//i.test((url || '').trim());
 const isInlineUri = url => /^(data|blob):/i.test((url || '').trim());
@@ -64,9 +78,16 @@ export function checkArtifact(html) {
     hasPreventDefault: false
   };
   let formLine = null;
+  let unclosedCommentIdx = -1;
+  let prevEnd = 0;
   let m;
   TOKEN.lastIndex = 0;
   while ((m = TOKEN.exec(source))) {
+    if (m.index > prevEnd && unclosedCommentIdx === -1) {
+      const gapIdx = source.slice(prevEnd, m.index).indexOf('<!--');
+      if (gapIdx !== -1) unclosedCommentIdx = prevEnd + gapIdx;
+    }
+    prevEnd = TOKEN.lastIndex;
     const at = m.index;
     const line = lineAt(at);
     if (m[0].startsWith('<!--') || /^<!doctype/i.test(m[0])) continue;
@@ -103,7 +124,10 @@ export function checkArtifact(html) {
     }
     if (m[4]) {
       const name = m[4].toLowerCase();
-      const idx = stack.map(s => s.name).lastIndexOf(name);
+      let idx = -1;
+      for (let i = stack.length - 1; i >= 0; i--) {
+        if (stack[i].name === name) { idx = i; break; }
+      }
       if (idx === -1) {
         if (!VOID.has(name)) add('error', line, `</${name}> closes a tag that was never opened. Remove it, or add the missing <${name}> earlier.`);
         continue;
@@ -143,7 +167,11 @@ export function checkArtifact(html) {
       if (!VOID.has(name) && !m[7]) stack.push({ name, line });
     }
   }
-  if (/<!--(?![\s\S]*?-->)/.test(source)) add('error', lineAt(source.lastIndexOf('<!--')), 'An HTML comment <!-- is never closed with -->, which hides everything after it.');
+  if (unclosedCommentIdx === -1 && prevEnd < source.length) {
+    const tailIdx = source.indexOf('<!--', prevEnd);
+    if (tailIdx !== -1) unclosedCommentIdx = tailIdx;
+  }
+  if (unclosedCommentIdx !== -1) add('error', lineAt(unclosedCommentIdx), 'An HTML comment <!-- is never closed with -->, which hides everything after it.');
   for (const open of stack) if (!OPTIONAL_END.has(open.name)) add('error', open.line, `<${open.name}> opened on line ${open.line} is never closed. Add </${open.name}> where that section should end.`);
 
   if (!jsContext.hasJsError) {
@@ -296,12 +324,12 @@ function checkJs(code, firstLine, isModule, add, stats, ctx) {
 }
 
 function checkHandlers(attrs, line, add, stats, inlineCalls, ctx) {
-  const re = /\bon([a-z]+)\s*=\s*("([^"]*)"|'([^']*)')/gi;
+  const re = /(?:^|[\s"'/])on([a-z]+)\s*=\s*("([^"]*)"|'([^']*)'|([^\s>]+))/gi;
   let m;
   while ((m = re.exec(attrs || ''))) {
     stats.eventBindings++;
     const event = m[1].toLowerCase();
-    const code = m[3] ?? m[4];
+    const code = decodeHtmlEntities(m[3] ?? m[4] ?? m[5]);
     if (event === 'submit') {
       ctx.hasSubmitHandler = true;
       if (/preventDefault\s*\(|return\s+false\b/.test(code)) ctx.hasPreventDefault = true;
@@ -395,10 +423,15 @@ function finish(issues, stats) {
  * stand-in instead so common "save to localStorage" apps still run.
  */
 export function previewDocument(html) {
-  const shim = '<script>(function(){function S(){var d={};return{getItem:function(k){return k in d?d[k]:null},setItem:function(k,v){d[k]=String(v)},removeItem:function(k){delete d[k]},clear:function(){d={}},key:function(i){return Object.keys(d)[i]||null},get length(){return Object.keys(d).length}}}["localStorage","sessionStorage"].forEach(function(n){try{window[n].length}catch(e){Object.defineProperty(window,n,{value:S(),configurable:true})}})})();</script>';
+  const shim = '<script>(function(){function S(){var d=Object.create(null),has=Object.prototype.hasOwnProperty;return{getItem:function(k){return has.call(d,k)?d[k]:null},setItem:function(k,v){d[k]=String(v)},removeItem:function(k){delete d[k]},clear:function(){d=Object.create(null)},key:function(i){return Object.keys(d)[i]||null},get length(){return Object.keys(d).length}}}["localStorage","sessionStorage"].forEach(function(n){try{window[n].length}catch(e){Object.defineProperty(window,n,{value:S(),configurable:true})}})})();</script>';
   const source = html || '';
-  const head = /<head\b[^>]*>/i.exec(source);
-  if (head) return source.slice(0, head.index + head[0].length) + shim + source.slice(head.index + head[0].length);
+  const tagOrComment = /<!--[\s\S]*?-->|<(head)\b[^>]*>/gi;
+  let match;
+  while ((match = tagOrComment.exec(source))) {
+    if (match[1]) {
+      return source.slice(0, match.index + match[0].length) + shim + source.slice(match.index + match[0].length);
+    }
+  }
   const doctype = /^\s*<!doctype[^>]*>/i.exec(source);
   if (doctype) return doctype[0] + shim + source.slice(doctype[0].length);
   return shim + source;

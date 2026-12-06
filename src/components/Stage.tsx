@@ -65,13 +65,15 @@ function ConfettiCanvas({ active }: ConfettiCanvasProps) {
 
   useEffect(() => {
     if (!active) return;
-    if (typeof window !== 'undefined' && window.matchMedia?.('(prefers-reduced-motion: reduce)').matches) return;
+    const motionQuery = typeof window !== 'undefined' ? window.matchMedia?.('(prefers-reduced-motion: reduce)') : null;
+    if (motionQuery?.matches) return;
     const canvas = canvasRef.current;
     if (!canvas) return;
     const ctx = canvas.getContext('2d');
     if (!ctx) return;
 
     let raf = 0;
+    let reduced = false;
     let visible = typeof document === 'undefined' || document.visibilityState === 'visible';
     const resize = () => {
       canvas.width = window.innerWidth;
@@ -95,7 +97,7 @@ function ConfettiCanvas({ active }: ConfettiCanvasProps) {
 
     const draw = () => {
       raf = 0;
-      if (!visible) return;
+      if (!visible || reduced) return;
       ctx.clearRect(0, 0, canvas.width, canvas.height);
       for (const p of pieces) {
         p.x += p.vx;
@@ -120,15 +122,26 @@ function ConfettiCanvas({ active }: ConfettiCanvasProps) {
 
     const onVisibility = () => {
       visible = document.visibilityState === 'visible';
-      if (visible && raf === 0) raf = window.requestAnimationFrame(draw);
-      else if (!visible && raf !== 0) { window.cancelAnimationFrame(raf); raf = 0; }
+      if (visible && !reduced && raf === 0) raf = window.requestAnimationFrame(draw);
+      else if ((!visible || reduced) && raf !== 0) { window.cancelAnimationFrame(raf); raf = 0; }
+    };
+    const onMotionChange = (e: MediaQueryListEvent) => {
+      reduced = e.matches;
+      if (reduced) {
+        if (raf !== 0) { window.cancelAnimationFrame(raf); raf = 0; }
+        ctx.clearRect(0, 0, canvas.width, canvas.height);
+      } else if (visible && raf === 0) {
+        raf = window.requestAnimationFrame(draw);
+      }
     };
     document.addEventListener('visibilitychange', onVisibility);
+    motionQuery?.addEventListener?.('change', onMotionChange);
     if (visible) raf = window.requestAnimationFrame(draw);
 
     return () => {
       window.cancelAnimationFrame(raf);
       document.removeEventListener('visibilitychange', onVisibility);
+      motionQuery?.removeEventListener?.('change', onMotionChange);
       window.removeEventListener('resize', resize);
     };
   }, [active]);
@@ -182,7 +195,9 @@ function WinnerConfettiCanvas({ active, triggerKey }: { active: boolean; trigger
 
     fireSideCannons(72, 58, 62, 1.05);
     const secondTimer = window.setTimeout(() => {
-      fireSideCannons(46, 46, 70, 0.92);
+      if (typeof document === 'undefined' || document.visibilityState === 'visible') {
+        fireSideCannons(46, 46, 70, 0.92);
+      }
     }, 1200);
 
     return () => {
@@ -269,17 +284,11 @@ export function Stage({
   const redAlertMissingRef = useRef(false);
   const channelRef = useRef<ReturnType<typeof openProjectorChannel> | null>(null);
   const alertTimerRef = useRef<number | undefined>(undefined);
-  const confettiTimerRef = useRef<number | undefined>(undefined);
   const warnedKeysRef = useRef<Set<string>>(new Set());
   const seenReleaseRef = useRef<string | null | undefined>(undefined);
   const syncUpdatedAtRef = useRef<number>(!previewMode ? initialSync?.updatedAt || 0 : 0);
 
   useWakeLock(!previewMode);
-
-  if (!previewMode && !audioRef.current) {
-    audioRef.current = createProjectorAudio();
-    audioRef.current.setVolume(muted ? 0 : volume);
-  }
 
   // Scale the fixed 1920x1080 stage canvas cleanly to fit its container.
   useEffect(() => {
@@ -310,23 +319,21 @@ export function Stage({
     return 'Check your team portal immediately — a new constraint has been released for Round 4!';
   }, [r4Brief?.update_text]);
 
-  const stopMissionAudio = useCallback(() => {
-    const el = missionAudioRef.current;
+  const releaseAudioEl = (ref: React.MutableRefObject<HTMLAudioElement | null>) => {
+    const el = ref.current;
     if (!el) return;
+    ref.current = null;
     try {
       el.pause();
       el.currentTime = 0;
+      el.removeAttribute('src');
+      el.load?.();
     } catch { /* ignore */ }
-  }, []);
+  };
 
-  const stopRedAlertAudio = useCallback(() => {
-    const el = redAlertAudioRef.current;
-    if (!el) return;
-    try {
-      el.pause();
-      el.currentTime = 0;
-    } catch { /* ignore */ }
-  }, []);
+  const stopMissionAudio = useCallback(() => releaseAudioEl(missionAudioRef), []);
+
+  const stopRedAlertAudio = useCallback(() => releaseAudioEl(redAlertAudioRef), []);
 
   const triggerRedAlert = useCallback((customText?: string | null) => {
     const alertText = getTwistText(customText);
@@ -395,14 +402,11 @@ export function Stage({
 
   const stopAllAudio = useCallback(() => {
     window.clearTimeout(alertTimerRef.current);
-    window.clearTimeout(confettiTimerRef.current);
     if (!previewMode) {
       audioRef.current?.muteAll();
       stopMissionAudio();
       stopRedAlertAudio();
-      if (testSfxAudioRef.current) {
-        try { testSfxAudioRef.current.pause(); testSfxAudioRef.current.currentTime = 0; } catch { /* ignore */ }
-      }
+      releaseAudioEl(testSfxAudioRef);
       const cleared = writeProjectorSyncState({ redAlert: null }, globalThis.localStorage, serverNow());
       syncUpdatedAtRef.current = cleared.updatedAt;
     }
@@ -457,55 +461,62 @@ export function Stage({
     };
   }, [audioUnlocked, previewMode]);
 
-  // Tick timer smoothly at the displayed-second boundary (max 1Hz while active, 0Hz when idle).
+  // Tick timer smoothly at the displayed-second boundary (max 1Hz while open & visible, 0Hz when idle/hidden).
   const hasOpenRound = (d.rounds || []).some((r: any) => r.status === 'open');
   useEffect(() => {
-    if (!hasOpenRound && !redAlert) {
+    if (!hasOpenRound) {
       setNow(serverNow());
       return undefined;
     }
     let lastBucket = Math.floor(serverNow() / 1000);
-    const id = window.setInterval(() => {
+    const tick = () => {
+      if (typeof document !== 'undefined' && document.visibilityState !== 'visible') return;
       const cur = serverNow();
       const bucket = Math.floor(cur / 1000);
       if (bucket !== lastBucket) {
         lastBucket = bucket;
         setNow(cur);
       }
-    }, previewMode ? 1000 : 250);
-    return () => window.clearInterval(id);
-  }, [previewMode, hasOpenRound, Boolean(redAlert)]);
+    };
+    const id = window.setInterval(tick, previewMode ? 1000 : 250);
+    const onVis = () => { if (document.visibilityState === 'visible') setNow(serverNow()); };
+    document.addEventListener('visibilitychange', onVis);
+    return () => {
+      window.clearInterval(id);
+      document.removeEventListener('visibilitychange', onVis);
+    };
+  }, [previewMode, hasOpenRound]);
 
-  // Sync audio state listener and dispose on unmount (disabled in previewMode).
+  // Manage audio lifecycle safely in an effect (StrictMode-compatible) and dispose on unmount.
   useEffect(() => {
     if (previewMode) return;
+    if (!audioRef.current) {
+      audioRef.current = createProjectorAudio();
+      audioRef.current.setVolume(muted ? 0 : volume);
+    }
     const audio = audioRef.current;
-    if (!audio) return;
     audio.setListener(() => {
       setBgmPlaying(audio.isBgmPlaying());
     });
     return () => {
       window.clearTimeout(alertTimerRef.current);
-      window.clearTimeout(confettiTimerRef.current);
       stopMissionAudio();
       stopRedAlertAudio();
-      if (testSfxAudioRef.current) {
-        try { testSfxAudioRef.current.pause(); testSfxAudioRef.current.currentTime = 0; } catch { /* ignore */ }
-        testSfxAudioRef.current = null;
-      }
-      missionAudioRef.current = null;
-      redAlertAudioRef.current = null;
+      releaseAudioEl(testSfxAudioRef);
+      audio.setListener(null);
       audio.dispose();
       audioRef.current = null;
     };
   }, [previewMode, stopMissionAudio, stopRedAlertAudio]);
 
   const effectiveOutputVolume = muted ? 0 : Math.max(0, Math.min(1, volume));
+  const isMissionActive = Boolean(missionPassed);
+  const redAlertKey = redAlert ? (redAlert.at || 1) : 0;
 
   // Play /sounds/gta-san-andreas-mission-complete-sound-hq.mp3 when entering finale mode and stop on exit/unmount.
   useEffect(() => {
     if (previewMode) return undefined;
-    if (!missionPassed) {
+    if (!isMissionActive) {
       stopMissionAudio();
       return undefined;
     }
@@ -514,7 +525,7 @@ export function Stage({
       try {
         const finaleAudio = new Audio('/sounds/gta-san-andreas-mission-complete-sound-hq.mp3');
         finaleAudio.currentTime = 0;
-        finaleAudio.volume = effectiveOutputVolume;
+        finaleAudio.volume = effectiveOutputVolumeRef.current;
         missionAudioRef.current = finaleAudio;
         finaleAudio.play()?.catch?.(() => { });
       } catch {
@@ -524,12 +535,12 @@ export function Stage({
     return () => {
       stopMissionAudio();
     };
-  }, [effectiveOutputVolume, missionPassed, previewMode, stopMissionAudio]);
+  }, [isMissionActive, previewMode, stopMissionAudio]);
 
   // Play optional /sounds/red-alert.mp3 when entering Red Alert and stop/reset on clear/unmount.
   useEffect(() => {
     if (previewMode) return undefined;
-    if (!redAlert) {
+    if (!redAlertKey) {
       stopRedAlertAudio();
       return undefined;
     }
@@ -539,7 +550,7 @@ export function Stage({
         const alertAudio = new Audio('/sounds/red-alert.mp3');
         alertAudio.addEventListener('error', () => { redAlertMissingRef.current = true; }, { once: true });
         alertAudio.currentTime = 0;
-        alertAudio.volume = effectiveOutputVolume;
+        alertAudio.volume = effectiveOutputVolumeRef.current;
         redAlertAudioRef.current = alertAudio;
         alertAudio.play()?.catch?.(() => { redAlertMissingRef.current = true; });
       } catch {
@@ -549,7 +560,7 @@ export function Stage({
     return () => {
       stopRedAlertAudio();
     };
-  }, [effectiveOutputVolume, previewMode, redAlert, stopRedAlertAudio]);
+  }, [previewMode, redAlertKey, stopRedAlertAudio]);
 
   // Keep finale and red-alert audio volumes synced with master projector volume and mute state.
   useEffect(() => {
@@ -566,10 +577,11 @@ export function Stage({
 
   // Watch Round 4 update_released_at for automatic Red Alert.
   useEffect(() => {
+    if (previewMode) return;
     const releasedAt = r4Brief?.update_released_at || null;
     if (seenReleaseRef.current === undefined) {
       seenReleaseRef.current = releasedAt;
-      if (!previewMode && releasedAt) {
+      if (releasedAt) {
         const ageMs = serverNow() - new Date(releasedAt).getTime();
         if (ageMs >= 0 && ageMs < 15000) triggerRedAlert(r4Brief?.update_text);
       }
@@ -641,6 +653,7 @@ export function Stage({
           );
         }
       } else {
+        window.clearTimeout(alertTimerRef.current);
         setRedAlert(null);
       }
     }
@@ -755,7 +768,8 @@ export function Stage({
         case 'TEST_MISSION_PASSED_SFX':
           if (typeof Audio === 'function') {
             try {
-              testSfxAudioRef.current?.pause();
+              audioRef.current?.unlock();
+              releaseAudioEl(testSfxAudioRef);
               const sfx = new Audio('/sounds/gta-san-andreas-mission-complete-sound-hq.mp3');
               sfx.currentTime = 0;
               sfx.volume = effectiveOutputVolumeRef.current;
@@ -765,10 +779,11 @@ export function Stage({
           }
           break;
         case 'TEST_RED_ALERT_SFX':
+          audioRef.current?.unlock();
           audioRef.current?.playSiren();
           if (!redAlertMissingRef.current && typeof Audio === 'function') {
             try {
-              testSfxAudioRef.current?.pause();
+              releaseAudioEl(testSfxAudioRef);
               const sfx = new Audio('/sounds/red-alert.mp3');
               sfx.addEventListener('error', () => { redAlertMissingRef.current = true; }, { once: true });
               sfx.currentTime = 0;

@@ -13,38 +13,56 @@ export function ArtifactWorkbench({value,onChange,readOnly,label='HTML file'}){
   const [checked,setChecked]=useState(readOnly?value:null);
   const [preview,setPreview]=useState(false);
   const [frameKey,setFrameKey]=useState(0);
+  const [fileError,setFileError]=useState('');
   const readerRef=useRef(null);
   const effectiveChecked=readOnly?value:checked;
   const result=useMemo(()=>effectiveChecked===null||effectiveChecked===undefined?null:checkArtifact(effectiveChecked),[effectiveChecked]);
   const previewSource=readOnly?value:checked;
   const previewSrcDoc=useMemo(()=>(preview&&previewSource?previewDocument(previewSource):''),[preview,previewSource]);
   useEffect(()=>()=>{try{readerRef.current?.abort();}catch{}},[]);
+  useEffect(()=>{
+    if(readOnly) return;
+    if(!value){ setChecked(null); setPreview(false); }
+    else if(checked!==null && checked!==value){ setChecked(null); setPreview(false); }
+  },[value,readOnly]);
   function load(e){
     const file=e.target.files?.[0]; e.target.value='';
     if(!file) return;
-    if(file.size>MAX_ARTIFACT_CHARS*2){ setChecked(''); onChange?.(''); window.alert('That file is too large for the portal. Keep it under 300,000 characters.'); return; }
+    setFileError('');
+    if(file.size>MAX_ARTIFACT_CHARS*2){ setFileError('That file is too large for the portal. Keep it under 300,000 characters.'); return; }
     try{readerRef.current?.abort();}catch{}
     const reader=new FileReader();
     readerRef.current=reader;
     reader.onload=()=>{
       const text=String(reader.result||'');
-      if(text.length>MAX_ARTIFACT_CHARS){ window.alert(`That file is ${text.length.toLocaleString()} characters; the limit is ${MAX_ARTIFACT_CHARS.toLocaleString()}.`); }
+      if(text.length>MAX_ARTIFACT_CHARS){ setFileError(`That file is ${text.length.toLocaleString()} characters; the limit is ${MAX_ARTIFACT_CHARS.toLocaleString()}.`); }
       onChange?.(text);
       setChecked(text);
     };
     reader.readAsText(file);
   }
   function run(){setChecked(value||'');setPreview(true);setFrameKey(k=>k+1);}
+  function handleKeyDown(e){
+    if(e.key!=='Tab') return;
+    e.preventDefault();
+    const el=e.currentTarget;
+    const start=el.selectionStart??0;
+    const end=el.selectionEnd??start;
+    const next=el.value.slice(0,start)+'  '+el.value.slice(end);
+    onChange?.(next);
+    window.requestAnimationFrame(()=>{ try{ el.setSelectionRange(start+2,start+2); }catch{} });
+  }
   return <div className="workbench">
     {!readOnly&&<div className="workbench-bar">
       <label className="button small file-button"><UploadSimple size={14} weight="duotone"/> Load .html file<input type="file" accept=".html,.htm,text/html" onChange={load} aria-label="Load HTML file"/></label>
       <button type="button" className="button small primary" onClick={run} disabled={!value?.trim()}><Play size={14} weight="duotone"/> Check &amp; preview</button>
       <small className="muted">{(value||'').length.toLocaleString()} / {MAX_ARTIFACT_CHARS.toLocaleString()} characters</small>
     </div>}
-    {!readOnly&&<label className="field"><span>{label}</span><textarea className="code" spellCheck="false" value={value||''} onChange={e=>onChange(e.target.value)} placeholder={'<!DOCTYPE html>\n<html>\n  …paste your single-file app here…\n</html>'}/></label>}
+    {fileError&&<div className="alert error" role="alert">{fileError}</div>}
+    {!readOnly&&<label className="field"><span>{label}</span><textarea className="code" spellCheck="false" value={value||''} onChange={e=>onChange?.(e.target.value)} onKeyDown={handleKeyDown} placeholder={'<!DOCTYPE html>\n<html>\n  …paste your single-file app here…\n</html>'}/></label>}
     {result&&<div className={`checker ${result.ok?'ok':'bad'}`} role="status" aria-label="Checker result">
       <div className="checker-head">{result.ok?<CheckCircle size={16} weight="duotone"/>:<WarningCircle size={16} weight="duotone"/>}<b>Checker:</b> {result.summary}</div>
-      {result.issues.length>0&&<ul>{result.issues.map((i,n)=>{const Icon=ICON[i.level];return <li key={n} className={i.level}><Icon size={14} weight="duotone"/><span>{i.line?<b>Line {i.line}: </b>:null}{i.message}</span></li>;})}</ul>}
+      {result.issues.length>0&&<ul>{result.issues.map((i,n)=>{const Icon=ICON[i.level]||Info;return <li key={n} className={i.level}><Icon size={14} weight="duotone"/><span>{i.line?<b>Line {i.line}: </b>:null}{i.message}</span></li>;})}</ul>}
     </div>}
     {readOnly&&!preview&&<button type="button" className="button small" onClick={()=>{setPreview(true);setFrameKey(k=>k+1);}}><Play size={14} weight="duotone"/> Run app preview</button>}
     {previewSrcDoc&&<div className="preview-wrap">

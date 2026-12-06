@@ -47,7 +47,7 @@ export async function callWithFallback(gemini, models, opts, { deadline = Date.n
   }
   if (!last) throw Object.assign(new Error(models.length ? 'Ran out of time before the AI could answer.' : 'No AI model is configured.'), { busy: true });
   const err = new Error(`No AI model answered — ${tried.join(' · ')}`);
-  err.busy = Boolean(last.busy || last.status === 429 || last.status === 404);
+  err.busy = Boolean(last.busy || last.status === 429);
   err.status = last.status;
   throw err;
 }
@@ -62,9 +62,18 @@ export async function scoreRound({ store, gemini, caller, roundId, models, batch
   const round = await store.getRound(roundId);
   if (!round) throw new ApiError(404, 'Unknown round.');
   if (!roundClosed(round)) throw new ApiError(409, 'The AI judge scores all teams together once the round closes. Close the round first.');
-  const pending = await store.listPendingSubmissions(roundId);
-  if (!pending.length) return { scored: 0, remaining: 0 };
-  const batch = pending.slice(0, batchSize);
+  let totalPending = 0;
+  let batch = [];
+  if (typeof store.listPendingBatch === 'function') {
+    const res = await store.listPendingBatch(roundId, batchSize);
+    totalPending = res?.total || 0;
+    batch = res?.batch || [];
+  } else {
+    const pending = await store.listPendingSubmissions(roundId);
+    totalPending = pending.length;
+    batch = pending.slice(0, batchSize);
+  }
+  if (!totalPending || !batch.length) return { scored: 0, remaining: 0 };
   await Promise.all(batch.map(s => store.markSubmission(s.id, 'scoring', null)));
   const started = Date.now();
   try {
@@ -91,7 +100,7 @@ export async function scoreRound({ store, gemini, caller, roundId, models, batch
       await store.recordScores(s.id, r.points, r.reasons, model, r.flagged);
       scored++;
     }));
-    return { scored, remaining: pending.length - scored, model };
+    return { scored, remaining: totalPending - scored, model };
   } catch (error) {
     await Promise.all(batch.map(s => store.markSubmission(s.id, 'failed', error.message).catch(() => {})));
     if (error instanceof ApiError) throw error;
@@ -136,7 +145,8 @@ export async function scoreSubmission({ store, gemini, caller, submissionId, mod
 
 /** Host: check the Gemini key and which model answers. */
 export async function testAi({ gemini, caller, models }) {
-  if (caller?.role !== 'host') throw new ApiError(403, 'Only a host can test the AI connection.');
+  if (!caller) throw new ApiError(401, 'Sign in first.');
+  if (caller.role !== 'host') throw new ApiError(403, 'Only a host can test the AI connection.');
   if (!models.length) throw new ApiError(500, 'No AI model is configured.');
   const results = await Promise.all(models.map(async model => {
     const t0 = Date.now();

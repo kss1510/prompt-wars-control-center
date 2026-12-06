@@ -148,6 +148,7 @@ function TeamFlagModal({ ctx, team, teamFlags, defaultRoundId, isHost, saving, o
 
   async function submit(e) {
     e.preventDefault();
+    if (saving || reason.trim().length < 3) return;
     const ok = await onFlag(roundId, reason);
     if (ok) setReason('');
   }

@@ -259,3 +259,45 @@ test('demoApi enforces renameTeam validation and preserves hostSetPlatform audit
   assert.equal(entry?.new_data?.platform_id, 2);
   api.close?.();
 });
+
+test('auto-submit draft collector recovers live/local drafts and Round 2 chat without touching scored entries', async () => {
+  const { buildAutoSubmitPayload } = await import('../../src/lib/submissionDrafts.js');
+  assert.equal(buildAutoSubmitPayload({ roundId: 1, teamId: 1 }), null);
+  assert.equal(buildAutoSubmitPayload({ roundId: 1, teamId: 1, existing: { id: 9, status: 'Scored' }, liveDraft: { roundId: 1, teamId: 1, form: { title: 'x' } } }), null);
+  const r2 = buildAutoSubmitPayload({ roundId: 2, teamId: 5, chatMessages: [{ team_id: 5, role: 'user', content: 'Hi bot' }, { team_id: 5, role: 'bot', content: 'Hello!' }] });
+  assert.deepEqual(r2, { prompt_text: '1. Hi bot', output_text: '1. Hello!' });
+  const r1 = buildAutoSubmitPayload({ roundId: 1, teamId: 1, liveDraft: { roundId: 1, teamId: 1, form: { title: 'Partial', prompt_text: 'Haiku prompt' } } });
+  assert.deepEqual(r1, { title: 'Partial', prompt_text: 'Haiku prompt' });
+});
+
+test('parseRosterCsv handles quoted fields and demoApi cleans blank roles, matches chat_url platform, and clears drafts on reset', async () => {
+  const parsed = parseRosterCsv('team,name,email\n"Team, One","Asha Rao",asha@gitam.in\n"Team, One","Bilal Khan",');
+  assert.equal(parsed.errors.length, 0);
+  assert.deepEqual(parsed.rows, [
+    { team: 'Team, One', name: 'Asha Rao', email: 'asha@gitam.in' },
+    { team: 'Team, One', name: 'Bilal Khan' }
+  ]);
+
+  const store = new Map([['pw-forge-draft', '<html>draft</html>'], ['pw-sub-draft-1-1', '{"title":"t"}']]);
+  const storage = {
+    get length() { return store.size; },
+    key: i => [...store.keys()][i] ?? null,
+    getItem: k => store.get(k) ?? null,
+    setItem: (k, v) => store.set(k, v),
+    removeItem: k => store.delete(k)
+  };
+  const { createDemoApi } = await import('../../src/lib/demoApi.js');
+  const api = createDemoApi(storage);
+  await api.auth.signIn('demo-host');
+  await api.updateRound(1, 'open', 10);
+  await api.updateRound(1, 'closed');
+  await api.autoSubmitRound(1, 1, { title: 'Auto', prompt_text: 'p', chat_url: 'https://claude.ai/share/abc' });
+  const data = await api.loadAll();
+  const sel = data.selections.find(s => s.team_id === 1 && s.round_id === 1);
+  assert.equal(data.platforms.find(p => p.id === sel?.platform_id)?.name, 'Claude');
+
+  api.reset();
+  assert.equal(storage.getItem('pw-forge-draft'), null);
+  assert.equal(storage.getItem('pw-sub-draft-1-1'), null);
+  api.close?.();
+});

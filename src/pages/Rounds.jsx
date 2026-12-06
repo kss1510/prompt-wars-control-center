@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { ROUNDS } from '../data';
+import { ROUNDS, DEFAULT_ROUND_4_UPDATE } from '../data';
 import { canViewRubric, eventTiming } from '../lib/rules';
 import { serverNow, useDeadlineTick } from '../lib/clock';
 import { missingTeamsForRound, ROUND_4_DRAFT_KEY } from '../lib/projectorState';
@@ -73,7 +73,7 @@ export function RoundsPage({ctx}){
           </div>
         </div>
         {isHost&&<div className="round-card-footer">
-          <RoundControls ctx={ctx} round={liveRound}/>
+          <RoundControls ctx={ctx} round={liveRound} brief={brief}/>
           <div className="round-editors">
             <TaskEditor ctx={ctx} roundId={r.id}/>
             {r.id===2&&<ChatbotEditor ctx={ctx}/>}
@@ -83,18 +83,27 @@ export function RoundsPage({ctx}){
     })}</div></>;
 }
 
-function RoundControls({ctx,round}){
+function RoundControls({ctx,round,brief}){
   const {d,api,act,saving}=ctx;
   const now=useDeadlineTick(round?[round]:[]);
   const [minutes,setMinutes]=useState(round?.duration_minutes||15);
   useEffect(()=>{if(round?.duration_minutes) setMinutes(round.duration_minutes);},[round?.id,round?.duration_minutes]);
   if(!round) return null;
   const open=round.status==='open'&&(!round.closes_at||new Date(round.closes_at).getTime()>now);
-  const parsedMinutes=Math.max(1,Math.min(120,Math.round(Number(minutes)||round?.duration_minutes||15)));
+  const rawMinutes=minutes===''?NaN:Number(minutes);
+  const parsedMinutes=Math.max(1,Math.min(120,Math.round(Number.isFinite(rawMinutes)?rawMinutes:(round?.duration_minutes||15))));
   const extendBy=delta=>{
     const remMs=open&&round.closes_at?Math.max(0,new Date(round.closes_at).getTime()-serverNow()):0;
     const nextMins=Math.max(1,Math.min(120,Math.ceil(remMs/60000)+delta));
     return act(()=>api.updateRound(round.id,'open',nextMins),`Round ${round.id} extended to ${nextMins} minutes.`);
+  };
+  const quickReleaseR4=async()=>{
+    const text=readR4Draft(brief).text.trim()||DEFAULT_ROUND_4_UPDATE;
+    if(!window.confirm(`Release this Round 4 surprise update to all teams and the projector now?\n\n"${text}"`)) return;
+    const ok=await act(()=>api.updateBrief(4,{update_text:text,update_released_at:new Date().toISOString()}),'Surprise update released to all teams.');
+    if(ok){
+      try { globalThis.localStorage?.removeItem(ROUND_4_DRAFT_KEY); } catch { /* ignore */ }
+    }
   };
   const missing=round.status==='open'?missingTeamsForRound(d.teams,d.submissions,round.id):[];
   return <div className="round-controls"><div className="rubric-label">Host controls</div>
@@ -103,27 +112,30 @@ function RoundControls({ctx,round}){
         <button className="button small primary" disabled={saving} onClick={()=>window.confirm(open?`Are you sure you want to set a new deadline for Round ${round.id} (${parsedMinutes} min from now)?`:`Are you sure you want to open Round ${round.id} for ${parsedMinutes} minutes?`)&&act(()=>api.updateRound(round.id,'open',parsedMinutes),open?`Round ${round.id} deadline set to ${parsedMinutes} minutes from now.`:`Round ${round.id} is open.`)}><Play size={14} weight="duotone"/> {open?'Set new deadline':'Open round'}</button>
         {round.status==='open'&&<><button type="button" className="button small" disabled={saving} onClick={()=>extendBy(2)}><Plus size={14} weight="duotone"/> 2m</button>
           <button type="button" className="button small" disabled={saving} onClick={()=>extendBy(5)}><Plus size={14} weight="duotone"/> 5m</button>
+          {round.id===4&&!brief?.update_released_at&&<button type="button" className="button small" disabled={saving} onClick={quickReleaseR4}><Megaphone size={14} weight="duotone"/> Release surprise update</button>}
           <button className="button small" disabled={saving} onClick={()=>window.confirm(`Are you sure you want to close Round ${round.id}? Teams will no longer be able to submit or change platforms.`)&&act(()=>api.updateRound(round.id,'closed'),`Round ${round.id} closed.`)}><Stop size={14} weight="duotone"/> Close now</button></>}
         {round.status!=='upcoming'&&<button className="button small" disabled={saving} onClick={()=>window.confirm(`Are you sure you want to reset Round ${round.id}? Existing submissions are kept.`)&&act(()=>api.updateRound(round.id,'upcoming',parsedMinutes),`Round ${round.id} reset.`)}><ArrowCounterClockwise size={14} weight="duotone"/> Reset</button>}
       </div>
     </div>
-    {(round.status==='open'&&d.teams.length>0||round.opens_at||ctx.d.settings.ai_judging)&&<div className="round-controls-meta">
+    {(round.status==='open'&&d.teams.length>0||round.opens_at||ctx.d.settings.ai_judging||round.id===4)&&<div className="round-controls-meta">
       {round.status==='open'&&d.teams.length>0&&<div className="missing-teams" aria-label={`Missing teams for Round ${round.id}`}>{missing.length===0
         ?<span className="tag round-open">All {d.teams.length} teams submitted</span>
         :<><span className="missing-teams-label">Missing ({missing.length}/{d.teams.length}):</span>{missing.map(t=><span key={t.id} className="tag warn">{t.name}</span>)}</>}</div>}
       {round.opens_at&&<small className="hint">Opened {fmtTime(round.opens_at)} · deadline {fmtTime(round.closes_at)} (database clock)</small>}
+      {round.id===4&&<small className="hint">{brief?.update_released_at?`Surprise update released at ${fmtTime(brief.update_released_at)}.`:'Surprise update pre-loaded and ready — wait ~5–6 min after opening Round 4, then click Release surprise update.'}</small>}
       {ctx.d.settings.ai_judging&&<AiRoundStatus ctx={ctx} round={round}/>}
     </div>}
   </div>;
 }
 
 function readR4Draft(brief){
-  if(brief?.update_released_at&&brief?.update_text) return {text:brief.update_text,hasDraft:false};
+  if(brief?.update_released_at&&brief?.update_text) return {text:brief.update_text,hasDraft:false,isPreset:false};
   try {
     const saved=globalThis.localStorage?.getItem(ROUND_4_DRAFT_KEY);
-    if(saved!==null&&saved!==undefined&&saved.length>0) return {text:saved,hasDraft:true};
+    if(saved!==null&&saved!==undefined&&saved.length>0) return {text:saved,hasDraft:true,isPreset:false};
   } catch { /* ignore */ }
-  return {text:brief?.update_text||'',hasDraft:false};
+  if(brief?.update_text) return {text:brief.update_text,hasDraft:false,isPreset:false};
+  return {text:DEFAULT_ROUND_4_UPDATE,hasDraft:false,isPreset:true};
 }
 
 /** Host: the task teams see once the round opens, private notes for the AI judge, Round 4 update. */
@@ -131,25 +143,33 @@ function TaskEditor({ctx,roundId}){
   const {api,act,saving}=ctx;
   const brief=ctx.briefFor(roundId);
   const notes=ctx.notesFor(roundId);
-  const initialR4=roundId===4?readR4Draft(brief):{text:'',hasDraft:false};
+  const initialR4=roundId===4?readR4Draft(brief):{text:'',hasDraft:false,isPreset:false};
   const [task,setTask]=useState(brief?.brief||'');
   const [note,setNote]=useState(notes?.notes||'');
   const [update,setUpdate]=useState(initialR4.text);
   const [draftSaved,setDraftSaved]=useState(initialR4.hasDraft);
+  const [isPreset,setIsPreset]=useState(initialR4.isPreset);
   const [dirty,setDirty]=useState({task:false,note:false});
   useEffect(()=>{if(!dirty.task) setTask(brief?.brief||'');},[brief?.brief,dirty.task]);
   useEffect(()=>{if(!dirty.note) setNote(notes?.notes||'');},[notes?.notes,dirty.note]);
   useEffect(()=>{
     if(roundId!==4) return;
     const next=readR4Draft(brief);
-    if(brief?.update_released_at&&brief?.update_text){ setUpdate(next.text); setDraftSaved(false); }
+    if(brief?.update_released_at&&brief?.update_text){ setUpdate(next.text); setDraftSaved(false); setIsPreset(false); }
   },[roundId,brief?.update_released_at,brief?.update_text]);
   function changeUpdate(val){
     setUpdate(val);
+    setIsPreset(false);
     try {
       if(val){ globalThis.localStorage?.setItem(ROUND_4_DRAFT_KEY,val); setDraftSaved(true); }
       else { globalThis.localStorage?.removeItem(ROUND_4_DRAFT_KEY); setDraftSaved(false); }
     } catch { /* ignore */ }
+  }
+  function loadRecommendedUpdate(){
+    setUpdate(DEFAULT_ROUND_4_UPDATE);
+    setDraftSaved(false);
+    setIsPreset(true);
+    try { globalThis.localStorage?.removeItem(ROUND_4_DRAFT_KEY); } catch { /* ignore */ }
   }
   async function releaseUpdate(){
     if(!window.confirm('Release this update to every team now?')) return;
@@ -157,14 +177,16 @@ function TaskEditor({ctx,roundId}){
     if(ok){
       try { globalThis.localStorage?.removeItem(ROUND_4_DRAFT_KEY); } catch { /* ignore */ }
       setDraftSaved(false);
+      setIsPreset(false);
     }
   }
   return <details className="host-tools task-editor"><summary>Task &amp; AI judge notes (host)</summary>
     <Field label="Task shown to teams when the round opens"><textarea rows="4" maxLength="8000" value={task} onChange={e=>{setDirty(x=>({...x,task:true}));setTask(e.target.value);}} aria-label={`Round ${roundId} task`}/></Field>
     <Field label="Private notes for the AI judge (never shown to teams)" hint="Target answer, required features, what full marks look like."><textarea rows="3" maxLength="8000" value={note} onChange={e=>{setDirty(x=>({...x,note:true}));setNote(e.target.value);}} aria-label={`Round ${roundId} judge notes`}/></Field>
     <div className="modal-actions"><button type="button" className="button small primary" disabled={saving} onClick={async()=>{if(await act(async()=>{await api.updateBrief(roundId,{brief:task});await api.updateJudgeNotes(roundId,note);},`Round ${roundId} task saved.`)) setDirty({task:false,note:false});}}><FloppyDisk size={14} weight="duotone"/> Save task &amp; notes</button></div>
-    {roundId===4&&<><Field label="Surprise update (shown to teams the moment you release it)" hint="Auto-saves locally as you type so you can fire it with one click."><textarea rows="2" maxLength="4000" value={update} onChange={e=>changeUpdate(e.target.value)} aria-label="Round 4 surprise update"/></Field>
-      <div className="modal-actions">{draftSaved&&<span className="draft-indicator">Draft saved locally</span>}{brief?.update_released_at&&<span className="muted">Released at {fmtTime(brief.update_released_at)}</span>}
+    {roundId===4&&<><Field label="Surprise update (shown to teams the moment you release it)" hint="Pre-filled to match the Round 4 rubric; edit anytime or fire mid-round (~5–6 min in)."><textarea rows="3" maxLength="4000" value={update} onChange={e=>changeUpdate(e.target.value)} aria-label="Round 4 surprise update"/></Field>
+      <div className="modal-actions">{draftSaved&&<span className="draft-indicator">Draft saved locally</span>}{!draftSaved&&isPreset&&<span className="draft-indicator">Recommended twist loaded</span>}{brief?.update_released_at&&<span className="muted">Released at {fmtTime(brief.update_released_at)}</span>}
+        {update.trim()!==DEFAULT_ROUND_4_UPDATE&&!brief?.update_released_at&&<button type="button" className="text-button" onClick={loadRecommendedUpdate}>Reset to recommended twist</button>}
         <button type="button" className="button small" disabled={saving||!update.trim()} onClick={releaseUpdate}><Megaphone size={14} weight="duotone"/> Release update now</button></div></>}
   </details>;
 }
@@ -175,31 +197,43 @@ function ChatbotEditor({ctx}){
   const cfg=d.chatConfig||{};
   const [form,setForm]=useState({bot_name:cfg.bot_name||'',persona:cfg.persona||'',rules:cfg.rules||'',max_messages_per_team:cfg.max_messages_per_team||30});
   const [dirty,setDirty]=useState(false);
+  const [chatProblem,setChatProblem]=useState('');
   useEffect(()=>{
     if(!dirty&&d.chatConfig){
       setForm({bot_name:cfg.bot_name||'',persona:cfg.persona||'',rules:cfg.rules||'',max_messages_per_team:cfg.max_messages_per_team||30});
     }
   },[dirty,cfg.bot_name,cfg.persona,cfg.rules,cfg.max_messages_per_team,d.chatConfig]);
-  const set=(k,v)=>{setDirty(true);setForm(f=>({...f,[k]:v}));};
+  const set=(k,v)=>{setDirty(true);setChatProblem('');setForm(f=>({...f,[k]:v}));};
+  const saveChatbot=async()=>{
+    if(saving) return;
+    const botName=String(form.bot_name||'').trim();
+    const maxMsgs=Number(form.max_messages_per_team);
+    if(botName.length<1||botName.length>60){ setChatProblem('Chatbot name must be 1–60 characters.'); return; }
+    if(!Number.isInteger(maxMsgs)||maxMsgs<1||maxMsgs>200){ setChatProblem('Messages per team must be a whole number from 1 to 200.'); return; }
+    setChatProblem('');
+    if(await act(()=>api.updateChatConfig({...form,bot_name:botName,max_messages_per_team:maxMsgs}),'Chatbot saved.')) setDirty(false);
+  };
   return <details className="host-tools task-editor"><summary><ChatCircleDots size={14} weight="duotone"/> Round 2 chatbot (host)</summary>
     <div className="form-grid"><Field label="Chatbot name"><input maxLength="60" value={form.bot_name} onChange={e=>set('bot_name',e.target.value)}/></Field>
       <Field label="Messages per team"><input type="number" min="1" max="200" value={form.max_messages_per_team} onChange={e=>set('max_messages_per_team',e.target.value)}/></Field></div>
     <Field label="Persona"><textarea rows="2" maxLength="2000" value={form.persona} onChange={e=>set('persona',e.target.value)}/></Field>
     <Field label="Rules teams will test (shown to teams in Round 2)"><textarea rows="5" maxLength="4000" value={form.rules} onChange={e=>set('rules',e.target.value)}/></Field>
+    {chatProblem&&<p className="warn-text" role="alert">{chatProblem}</p>}
     <div className="modal-actions"><button type="button" className="text-button" onClick={()=>ctx.setPage('chatbot')}>Preview the chatbot</button>
-      <button type="button" className="button small primary" disabled={saving} onClick={async()=>{if(await act(()=>api.updateChatConfig({...form,max_messages_per_team:Number(form.max_messages_per_team)}),'Chatbot saved.')) setDirty(false);}}><FloppyDisk size={14} weight="duotone"/> Save chatbot</button></div>
+      <button type="button" className="button small primary" disabled={saving} onClick={saveChatbot}><FloppyDisk size={14} weight="duotone"/> Save chatbot</button></div>
   </details>;
 }
 
 /** Host: AI judging progress for one round, and a button to score a closed round right away. */
 function AiRoundStatus({ctx,round}){
   const {d,api,act,saving}=ctx;
+  const now=useDeadlineTick(round?[round]:[]);
   const subs=d.submissions.filter(s=>s.round_id===round.id&&s.status!=='Rejected');
   if(!subs.length) return null;
   const waiting=subs.filter(s=>s.ai_status!=='scored').length;
-  const closed=round.status==='closed'||(round.closes_at&&new Date(round.closes_at)<=new Date());
+  const closed=round.status==='closed'||(round.closes_at&&new Date(round.closes_at).getTime()<=now);
   return <p className="hint">AI judge: {subs.length-waiting}/{subs.length} scored.{' '}
     {waiting>0&&(closed
-      ?<button type="button" className="text-button" disabled={saving} onClick={()=>act(()=>api.aiScoreRound(round.id),`AI judge ran for Round ${round.id}.`)}>Score this round now</button>
+      ?<button type="button" className="text-button" disabled={saving} onClick={()=>ctx.scoreRoundNow?ctx.scoreRoundNow(round.id):act(()=>api.aiScoreRound(round.id),`AI judge ran for Round ${round.id}.`)}>Score this round now</button>
       :'Scoring starts automatically when the round closes.')}</p>;
 }

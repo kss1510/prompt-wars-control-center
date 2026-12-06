@@ -48,7 +48,7 @@ function TeamCard({ctx,team,free}){
   const ok=names.length>=min&&names.length<=max&&Boolean(rep);
   return <article className="team-card" data-testid={`team-${team.name}`}>
     <div className="team-card-head"><span className={`tag ${ok?'':'warn'}`}>{names.length}/{max} members</span>
-      {renaming?<form className="inline-form" onSubmit={async e=>{e.preventDefault();if(!name.trim())return;if(await act(()=>api.renameTeam(team.id,name),'Team renamed.'))setRenaming(false);}}><input aria-label="Team name" value={name} maxLength="60" onChange={e=>setName(e.target.value)}/><button className="button small" disabled={saving||!name.trim()}>Save</button></form>
+      {renaming?<form className="inline-form" onSubmit={async e=>{e.preventDefault();if(saving||!name.trim())return;if(await act(()=>api.renameTeam(team.id,name),'Team renamed.'))setRenaming(false);}}><input aria-label="Team name" value={name} maxLength="60" onChange={e=>setName(e.target.value)}/><button className="button small" disabled={saving||!name.trim()}>Save</button></form>
         :<b>{team.name}</b>}
       <span className="card-actions"><button className="icon-button" title="Rename team" aria-label={`Rename ${team.name}`} onClick={()=>{setName(team.name);setRenaming(!renaming);}}><PencilSimple size={14} weight="duotone"/></button>
         <button className="icon-button" title="Delete team" aria-label={`Delete ${team.name}`} disabled={locked||saving} onClick={()=>window.confirm(`Delete ${team.name}? Only teams without submissions can be deleted.`)&&act(()=>api.deleteTeam(team.id),'Team deleted.')}><Trash size={14} weight="duotone"/></button></span></div>
@@ -61,7 +61,7 @@ function TeamCard({ctx,team,free}){
       :<p className="warn-text">No account linked.</p>}
 
     <div className="rubric-label">Members</div>
-    {editing?<form onSubmit={async e=>{e.preventDefault();if(problem)return;if(await act(()=>api.setMemberNames(team.id,draft.names,draft.roles.some(Boolean)?draft.roles:[]),'Members saved.'))setEditing(false);}}>
+    {editing?<form onSubmit={async e=>{e.preventDefault();if(saving||problem)return;if(await act(()=>api.setMemberNames(team.id,draft.names,draft.roles.some(Boolean)?draft.roles:[]),'Members saved.'))setEditing(false);}}>
         <RosterEditor rows={rows} onChange={setRows} firstLabel="Representative" optionalRoles hint={`${draft.names.length}/${max} members. Roles are optional here; leave them all empty or give everyone one.`}/>
         {problem&&<p className="warn-text" role="alert">{problem}</p>}
         <div className="inline-form"><button className="button small primary" disabled={saving||Boolean(problem)}>Save members</button><button type="button" className="button small" onClick={()=>{setEditing(false);setRows(rosterRows(names,roles,max,{suggest:false}));}}>Cancel</button></div></form>

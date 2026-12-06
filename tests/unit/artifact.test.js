@@ -150,3 +150,23 @@ test('CSS checker handles escaped quotes inside string literals without false er
   const r = checkArtifact(html);
   assert.equal(r.ok, true);
 });
+
+test('HTML checker ignores data-* attributes and script-string comments, decodes inline entities, and isolates storage shim prototype', () => {
+  const html = [
+    '<!DOCTYPE html><!-- <head> inside comment --><html><head><title>Safe</title></head><body>',
+    '<div data-id="x" data-src="https://cdn.example.com/lib.js" data-type="hidden" data-onclick="bad()">',
+    '<button type="button" onclick="greet(&quot;hi&quot;)">Hi</button>',
+    '<script>var marker = "<!-- not an unclosed html comment"; function greet(m){ return m; }</script>',
+    '</div></body></html>'
+  ].join('\n');
+  const r = checkArtifact(html);
+  assert.equal(r.ok, true, JSON.stringify(r.issues));
+  assert.equal(r.stats.externalDeps, 0);
+  assert.equal(r.stats.eventBindings, 1);
+
+  const preview = previewDocument(html);
+  const headPos = preview.indexOf('<head><title>Safe');
+  assert.ok(preview.indexOf('<script>', headPos) > headPos, 'shim injects into real <head>, not commented <head>');
+  assert.match(preview, /Object\.create\(null\)/);
+  assert.match(preview, /has\.call/);
+});

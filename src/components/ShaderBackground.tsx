@@ -298,49 +298,70 @@ export function ShaderBackground({ className }: { className?: string }) {
     const gl = canvas.getContext("webgl", { antialias: false })
     if (!gl) return
 
-    const compile = (type: number, src: string) => {
-      const s = gl.createShader(type)!
-      gl.shaderSource(s, src)
-      gl.compileShader(s)
-      return s
-    }
-    const program = gl.createProgram()!
-    const vertexShader = compile(gl.VERTEX_SHADER, VERT)
-    const fragmentShader = compile(gl.FRAGMENT_SHADER, FRAG)
-    gl.attachShader(program, vertexShader)
-    gl.attachShader(program, fragmentShader)
-    gl.linkProgram(program)
-    gl.deleteShader(vertexShader)
-    gl.deleteShader(fragmentShader)
-    gl.useProgram(program)
+    let program: WebGLProgram | null = null
+    let buf: WebGLBuffer | null = null
+    let uni: {
+      colors: WebGLUniformLocation | null
+      scene: WebGLUniformLocation | null
+      shape: WebGLUniformLocation | null
+      surface: WebGLUniformLocation | null
+      finish: WebGLUniformLocation | null
+      transform: WebGLUniformLocation | null
+      space: WebGLUniformLocation | null
+      cursor: WebGLUniformLocation | null
+    } = { colors: null, scene: null, shape: null, surface: null, finish: null, transform: null, space: null, cursor: null }
 
-    const buf = gl.createBuffer()
-    gl.bindBuffer(gl.ARRAY_BUFFER, buf)
-    gl.bufferData(
-      gl.ARRAY_BUFFER,
-      new Float32Array([-1, -1, 3, -1, -1, 3]),
-      gl.STATIC_DRAW,
-    )
-    const loc = gl.getAttribLocation(program, "a_position")
-    gl.enableVertexAttribArray(loc)
-    gl.vertexAttribPointer(loc, 2, gl.FLOAT, false, 0, 0)
+    const initGL = () => {
+      const compile = (type: number, src: string) => {
+        const s = gl.createShader(type)
+        if (!s) return null
+        gl.shaderSource(s, src)
+        gl.compileShader(s)
+        return s
+      }
+      const nextProgram = gl.createProgram()
+      const vertexShader = compile(gl.VERTEX_SHADER, VERT)
+      const fragmentShader = compile(gl.FRAGMENT_SHADER, FRAG)
+      if (!nextProgram || !vertexShader || !fragmentShader) return false
+      gl.attachShader(nextProgram, vertexShader)
+      gl.attachShader(nextProgram, fragmentShader)
+      gl.linkProgram(nextProgram)
+      gl.deleteShader(vertexShader)
+      gl.deleteShader(fragmentShader)
+      gl.useProgram(nextProgram)
 
-    const uni = {
-      colors: gl.getUniformLocation(program, "u_colors"),
-      scene: gl.getUniformLocation(program, "u_scene"),
-      shape: gl.getUniformLocation(program, "u_shape"),
-      surface: gl.getUniformLocation(program, "u_surface"),
-      finish: gl.getUniformLocation(program, "u_finish"),
-      transform: gl.getUniformLocation(program, "u_transform"),
-      space: gl.getUniformLocation(program, "u_space"),
-      cursor: gl.getUniformLocation(program, "u_cursor"),
+      const nextBuf = gl.createBuffer()
+      gl.bindBuffer(gl.ARRAY_BUFFER, nextBuf)
+      gl.bufferData(
+        gl.ARRAY_BUFFER,
+        new Float32Array([-1, -1, 3, -1, -1, 3]),
+        gl.STATIC_DRAW,
+      )
+      const loc = gl.getAttribLocation(nextProgram, "a_position")
+      gl.enableVertexAttribArray(loc)
+      gl.vertexAttribPointer(loc, 2, gl.FLOAT, false, 0, 0)
+
+      program = nextProgram
+      buf = nextBuf
+      uni = {
+        colors: gl.getUniformLocation(nextProgram, "u_colors"),
+        scene: gl.getUniformLocation(nextProgram, "u_scene"),
+        shape: gl.getUniformLocation(nextProgram, "u_shape"),
+        surface: gl.getUniformLocation(nextProgram, "u_surface"),
+        finish: gl.getUniformLocation(nextProgram, "u_finish"),
+        transform: gl.getUniformLocation(nextProgram, "u_transform"),
+        space: gl.getUniformLocation(nextProgram, "u_space"),
+        cursor: gl.getUniformLocation(nextProgram, "u_cursor"),
+      }
+      gl.uniform3fv(uni.colors, new Float32Array(UNIFORMS.colors.flat()))
+      gl.uniform4f(uni.shape, UNIFORMS.scale, UNIFORMS.intensity, UNIFORMS.paramA, UNIFORMS.warp)
+      gl.uniform4f(uni.surface, UNIFORMS.detail, UNIFORMS.contrast, UNIFORMS.brightness, UNIFORMS.saturation)
+      gl.uniform4f(uni.finish, UNIFORMS.hue, UNIFORMS.vignette, UNIFORMS.blur, UNIFORMS.grain)
+      gl.uniform4f(uni.transform, UNIFORMS.seed, UNIFORMS.rotate, UNIFORMS.drift, UNIFORMS.oklab)
+      gl.uniform4f(uni.cursor, 0, UNIFORMS.cursorEffect, UNIFORMS.cursorStrength, UNIFORMS.cursorRadius)
+      return true
     }
-    gl.uniform3fv(uni.colors, new Float32Array(UNIFORMS.colors.flat()))
-    gl.uniform4f(uni.shape, UNIFORMS.scale, UNIFORMS.intensity, UNIFORMS.paramA, UNIFORMS.warp)
-    gl.uniform4f(uni.surface, UNIFORMS.detail, UNIFORMS.contrast, UNIFORMS.brightness, UNIFORMS.saturation)
-    gl.uniform4f(uni.finish, UNIFORMS.hue, UNIFORMS.vignette, UNIFORMS.blur, UNIFORMS.grain)
-    gl.uniform4f(uni.transform, UNIFORMS.seed, UNIFORMS.rotate, UNIFORMS.drift, UNIFORMS.oklab)
-    gl.uniform4f(uni.cursor, 0, UNIFORMS.cursorEffect, UNIFORMS.cursorStrength, UNIFORMS.cursorRadius)
+    if (!initGL()) return
 
     let targetX = 0, targetY = 0, targetPresence = 0
     let mouseX = 0, mouseY = 0, cursorPresence = 0
@@ -435,6 +456,10 @@ export function ShaderBackground({ className }: { className?: string }) {
     }
     const onContextRestored = () => {
       contextLost = false
+      if (!initGL()) return
+      gl.viewport(0, 0, canvas.width, canvas.height)
+      lastNow = null
+      lastDraw = 0
       requestRender()
     }
     canvas.addEventListener("webglcontextlost", onContextLost)

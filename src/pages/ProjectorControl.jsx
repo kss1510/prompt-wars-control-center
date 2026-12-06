@@ -68,13 +68,25 @@ function computeRemainingMs(round, at) {
   return (round.duration_minutes || 0) * 60000;
 }
 
-/** Isolated 250ms countdown clock so ticking does not re-render inputs in ProjectorControl. */
+/** Isolated 1Hz countdown clock when a round is active/visible so ticking does not re-render inputs in ProjectorControl. */
 function SyncedClock({ round }) {
   const [now, setNow] = useState(() => serverNow());
+  const running = Boolean(round && round.status === 'open' && computeRemainingMs(round, now) > 0);
   useEffect(() => {
-    const id = window.setInterval(() => setNow(serverNow()), 250);
-    return () => window.clearInterval(id);
-  }, []);
+    setNow(serverNow());
+    if (!running) return undefined;
+    const id = window.setInterval(() => {
+      if (typeof document === 'undefined' || document.visibilityState === 'visible') {
+        setNow(serverNow());
+      }
+    }, 1000);
+    const onVis = () => { if (document.visibilityState === 'visible') setNow(serverNow()); };
+    document.addEventListener('visibilitychange', onVis);
+    return () => {
+      window.clearInterval(id);
+      document.removeEventListener('visibilitychange', onVis);
+    };
+  }, [running, round?.id, round?.closes_at, round?.status]);
   return (
     <div className="pc-sync-clock" aria-label="Synced round countdown">
       {formatTimer(computeRemainingMs(round, now))}
@@ -82,15 +94,26 @@ function SyncedClock({ round }) {
   );
 }
 
-/** Isolated event-start countdown readout so 250ms ticks stay local to this span. */
+/** Isolated event-start countdown readout so 1Hz ticks stay local and stop when live or hidden. */
 function EventCountdownReadout({ eventStartsAt }) {
   const [now, setNow] = useState(() => Date.now());
+  const counting = Boolean(eventStartsAt && eventStartsAt > now);
   useEffect(() => {
     if (!eventStartsAt) return undefined;
     setNow(Date.now());
-    const id = window.setInterval(() => setNow(Date.now()), 250);
-    return () => window.clearInterval(id);
-  }, [eventStartsAt]);
+    if (eventStartsAt <= Date.now()) return undefined;
+    const id = window.setInterval(() => {
+      if (typeof document === 'undefined' || document.visibilityState === 'visible') {
+        setNow(Date.now());
+      }
+    }, 1000);
+    const onVis = () => { if (document.visibilityState === 'visible') setNow(Date.now()); };
+    document.addEventListener('visibilitychange', onVis);
+    return () => {
+      window.clearInterval(id);
+      document.removeEventListener('visibilitychange', onVis);
+    };
+  }, [eventStartsAt, counting]);
 
   if (!eventStartsAt) return <span className="pc-countdown-readout">Not scheduled</span>;
   const remMs = eventStartsAt - now;
@@ -141,7 +164,6 @@ export function ProjectorControl({ ctx }) {
   const [customAlertText, setCustomAlertText] = useState('');
   const [audioHint, setAudioHint] = useState('');
   const [fullscreenHint, setFullscreenHint] = useState('');
-  const [previewFullscreen, setPreviewFullscreen] = useState(false);
   const [selectedRoundId, setSelectedRoundId] = useState(null);
   const [minutesInput, setMinutesInput] = useState('');
   const [deadlineEpoch, setDeadlineEpoch] = useState(0);
@@ -151,10 +173,12 @@ export function ProjectorControl({ ctx }) {
   viewRef.current = viewOverride;
   volumeRef.current = volume;
 
-  if (!localAudioRef.current) {
-    localAudioRef.current = createProjectorAudio();
-    localAudioRef.current.setVolume(volume / 100);
-  }
+  useEffect(() => {
+    if (!localAudioRef.current) {
+      localAudioRef.current = createProjectorAudio();
+    }
+    localAudioRef.current.setVolume(volumeRef.current / 100);
+  }, []);
 
   const nowSnapshot = serverNow();
   const previewState = useMemo(
@@ -340,6 +364,8 @@ export function ProjectorControl({ ctx }) {
         try {
           localMissionAudioRef.current.pause();
           localMissionAudioRef.current.currentTime = 0;
+          localMissionAudioRef.current.removeAttribute('src');
+          localMissionAudioRef.current.load?.();
         } catch { /* ignore */ }
         localMissionAudioRef.current = null;
       }
@@ -347,10 +373,13 @@ export function ProjectorControl({ ctx }) {
         try {
           localTestSfxRef.current.pause();
           localTestSfxRef.current.currentTime = 0;
+          localTestSfxRef.current.removeAttribute('src');
+          localTestSfxRef.current.load?.();
         } catch { /* ignore */ }
         localTestSfxRef.current = null;
       }
       localAudioRef.current?.dispose();
+      localAudioRef.current = null;
     };
   }, [applySyncSnapshot]);
 

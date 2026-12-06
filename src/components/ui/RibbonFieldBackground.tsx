@@ -78,35 +78,44 @@ export function RibbonFieldBackground() {
     const gl = canvas.getContext('webgl', { antialias: false, alpha: false });
     if (!gl) return;
 
-    const compile = (type: number, src: string) => {
-      const s = gl.createShader(type);
-      if (!s) return null;
-      gl.shaderSource(s, src);
-      gl.compileShader(s);
-      return s;
+    let program: WebGLProgram | null = null;
+    let buf: WebGLBuffer | null = null;
+    let uResolution: WebGLUniformLocation | null = null;
+    let uTime: WebGLUniformLocation | null = null;
+
+    const initGL = () => {
+      const compile = (type: number, src: string) => {
+        const s = gl.createShader(type);
+        if (!s) return null;
+        gl.shaderSource(s, src);
+        gl.compileShader(s);
+        return s;
+      };
+      const nextProgram = gl.createProgram();
+      const vs = compile(gl.VERTEX_SHADER, VERT);
+      const fs = compile(gl.FRAGMENT_SHADER, FRAG);
+      if (!nextProgram || !vs || !fs) return false;
+      gl.attachShader(nextProgram, vs);
+      gl.attachShader(nextProgram, fs);
+      gl.linkProgram(nextProgram);
+      gl.deleteShader(vs);
+      gl.deleteShader(fs);
+      gl.useProgram(nextProgram);
+
+      const nextBuf = gl.createBuffer();
+      gl.bindBuffer(gl.ARRAY_BUFFER, nextBuf);
+      gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 3, -1, -1, 3]), gl.STATIC_DRAW);
+      const posLoc = gl.getAttribLocation(nextProgram, 'a_position');
+      gl.enableVertexAttribArray(posLoc);
+      gl.vertexAttribPointer(posLoc, 2, gl.FLOAT, false, 0, 0);
+
+      program = nextProgram;
+      buf = nextBuf;
+      uResolution = gl.getUniformLocation(nextProgram, 'u_resolution');
+      uTime = gl.getUniformLocation(nextProgram, 'u_time');
+      return true;
     };
-
-    const program = gl.createProgram();
-    const vs = compile(gl.VERTEX_SHADER, VERT);
-    const fs = compile(gl.FRAGMENT_SHADER, FRAG);
-    if (!program || !vs || !fs) return;
-
-    gl.attachShader(program, vs);
-    gl.attachShader(program, fs);
-    gl.linkProgram(program);
-    gl.deleteShader(vs);
-    gl.deleteShader(fs);
-    gl.useProgram(program);
-
-    const buf = gl.createBuffer();
-    gl.bindBuffer(gl.ARRAY_BUFFER, buf);
-    gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 3, -1, -1, 3]), gl.STATIC_DRAW);
-    const posLoc = gl.getAttribLocation(program, 'a_position');
-    gl.enableVertexAttribArray(posLoc);
-    gl.vertexAttribPointer(posLoc, 2, gl.FLOAT, false, 0, 0);
-
-    const uResolution = gl.getUniformLocation(program, 'u_resolution');
-    const uTime = gl.getUniformLocation(program, 'u_time');
+    if (!initGL()) return;
 
     let raf = 0;
     let disposed = false;
@@ -200,6 +209,10 @@ export function RibbonFieldBackground() {
     };
     const onContextRestored = () => {
       contextLost = false;
+      if (!initGL()) return;
+      gl.viewport(0, 0, canvas.width, canvas.height);
+      lastNow = performance.now();
+      lastDraw = 0;
       requestRender();
     };
     document.addEventListener('visibilitychange', onVisibilityChange);

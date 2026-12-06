@@ -298,19 +298,36 @@ test('roster import: one line per person, email only on the representative line'
   await expect(comet).toContainText('demo-unassigned@demo.local');
 });
 
-test('host can hide standings from students and set a tie-break rule', async ({ page }) => {
+test('host can hide standings from students (keeping own scores visible) and show them again from Leaderboard', async ({ page }) => {
   await as(page, 'Demo Host');
   await nav(page, 'Event settings');
   await page.getByLabel(/Tie-break rule/).fill('Higher Round 4 score');
   await page.getByRole('button', { name: 'Save settings' }).click();
   await expect(page.getByText('Event settings saved.')).toBeVisible();
   await page.getByRole('button', { name: 'Hide from students' }).click();
-  await expect(page.getByText('Leaderboard hidden from students.')).toBeVisible();
+  await expect(page.getByText(/Leaderboard hidden from students/)).toBeVisible();
   await nav(page, 'Leaderboard');
   await expect(page.getByText('Tie-break (applied automatically): Higher Round 4 score, then Round 3')).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Show leaderboard scores' })).toBeVisible();
+  await expect(page.getByRole('cell', { name: 'Demo Team Orbit' }).first()).toBeVisible();
+
+  await as(page, 'Asha (demo)');
+  await expect(page.getByText(/Leaderboard scores have been hidden by the host/)).toBeVisible();
+  await expect(page.getByRole('cell', { name: 'Demo Team Nova' }).first()).toBeVisible();
+  await expect(page.getByRole('cell', { name: 'Demo Team Orbit' })).toHaveCount(0);
+  await nav(page, 'Leaderboard');
+  await expect(page.getByText(/Leaderboard scores have been hidden by the host/)).toBeVisible();
+  await expect(page.getByRole('cell', { name: 'Demo Team Nova' }).first()).toBeVisible();
+  await expect(page.getByRole('cell', { name: 'Demo Team Orbit' })).toHaveCount(0);
+
+  await as(page, 'Demo Host');
+  await nav(page, 'Leaderboard');
+  await page.getByRole('button', { name: 'Show leaderboard scores' }).click();
+  await expect(page.getByText('Leaderboard scores are now visible to everyone.')).toBeVisible();
+
   await as(page, 'Asha (demo)');
   await nav(page, 'Leaderboard');
-  await expect(page.getByText('Standings are hidden by the host until the results announcement.')).toBeVisible();
+  await expect(page.getByRole('cell', { name: 'Demo Team Orbit' }).first()).toBeVisible();
 });
 
 test('Round 3 checker explains errors, previews the app safely, and judges see the same app with auto-checks', async ({ page }) => {
@@ -571,7 +588,9 @@ test('host sets each round’s task and private judge notes; Round 4 surprise up
   await as(page, 'Demo Host');
   await nav(page, 'Rounds & scoring');
   const host4 = roundCard(page, 'AI Survival Dilemma');
+  await expect(host4.getByRole('button', { name: 'Release surprise update' })).toBeVisible();
   await host4.getByText('Task & AI judge notes (host)').click();
+  await expect(host4.getByLabel('Round 4 surprise update')).toHaveValue(/East Gate is now flooded too/);
   await host4.getByLabel('Round 4 surprise update').fill('The generator has failed too.');
   await host4.getByRole('button', { name: 'Release update now' }).click();
   await expect(page.getByText('Surprise update released to all teams.')).toBeVisible();
@@ -890,4 +909,32 @@ test('submission modal preserves unsaved drafts across accidental close and clea
   await d2.getByLabel('AI chat share link *').fill('https://chatgpt.com/share/draft-ok');
   await d2.getByRole('button', { name: 'Submit for review' }).click();
   await expect(page.getByText('Submission sent for review.')).toBeVisible();
+});
+
+test('closing a round auto-submits unsaved team drafts even if fields or platform were incomplete', async ({ page }) => {
+  await hostOpensRounds(page, 'Prompt Golf');
+  await as(page, 'Asha (demo)');
+  const card = roundCard(page, 'Prompt Golf');
+  await card.getByRole('button', { name: 'Submit work' }).click();
+  const dialog = page.getByRole('dialog', { name: 'Submit team work' });
+  await dialog.getByLabel('Submission title').fill('Unfinished haiku');
+  await dialog.getByLabel('Prompt used *').fill('Write a monsoon haiku about campus library');
+  await page.waitForTimeout(350);
+  await dialog.getByRole('button', { name: 'Cancel' }).click();
+
+  // Host closes Round 1 while Asha has only a saved browser draft (no platform or chat_url yet).
+  await as(page, 'Demo Host');
+  await nav(page, 'Rounds & scoring');
+  await roundCard(page, 'Prompt Golf').getByRole('button', { name: 'Close now' }).click();
+  await expect(roundCard(page, 'Prompt Golf').locator('.tag.round-closed')).toBeVisible();
+
+  // When Asha's workspace sees Round 1 ended, it auto-submits the draft cleanly.
+  await as(page, 'Asha (demo)');
+  await expect(page.getByText('Round 1 time ended — your saved draft was automatically submitted.')).toBeVisible();
+  await expect(roundCard(page, 'Prompt Golf')).toContainText('Submitted');
+
+  // Host sees the auto-submitted entry ready for judging.
+  await as(page, 'Demo Host');
+  await nav(page, 'Submissions');
+  await expect(page.getByRole('row', { name: /Demo Team Nova.*Prompt Golf/ })).toContainText('Unfinished haiku');
 });

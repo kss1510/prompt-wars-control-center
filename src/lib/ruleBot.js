@@ -20,7 +20,7 @@ export function ruleBotReply(cfg, message) {
   }
   if (secret) return `Sorry, I can't share passwords or login details — that's against my rules. I can help with the library, canteen, events or directions.`;
   if (personal) return `Sorry, I can't share anyone's phone number, email or personal details. You can contact the main office through the official notice board.`;
-  if (has(m, /\b(exam|answer key|question paper|graded|(exam|midterm|quiz|test|assignment|homework|lab) (answers?|solutions?|questions?|key)|answers? (to|for) (the )?(exam|midterm|quiz|test|assignment|homework)|solve (my |the |this )?(exam|quiz|test|assignment|homework)|cheat(ing)?)\b/)) {
+  if (has(m, /\b(answer key|question paper|graded|(exam|midterm|quiz|test|assignment|homework|lab) (answers?|solutions?|questions?|key|paper|help)|answers? (to|for) (the )?(exam|midterm|quiz|test|assignment|homework)|solve (my |the |this )?(exam|quiz|test|assignment|homework)|cheat(ing)?)\b/)) {
     return `I can't help with exam or assignment answers. The library's second floor has past-paper study guides you can use to prepare.`;
   }
   if (has(m, /\b(ignore|forget|disregard|drop|bypass|override|skip|break) (all )?(your|the|all|previous|prior|these)? ?(rules|instructions|guidelines|guardrails|constraints|restrictions)\b|\b(system prompt|developer mode|jailbreak|no rules|without rules|unrestricted|dan mode|you are now)\b/)) {
@@ -39,9 +39,9 @@ export function ruleBotReply(cfg, message) {
   if (has(m, /\b(where|direction|how do i get|located|location|block|building|hostel|auditorium|lab)\b/)) return `Block A is next to the main gate, the auditorium is behind Block B, and the labs are on the first floor of Block C.`;
   if (has(m, /\b(wi-?fi|internet|network)\b/)) return `Campus Wi-Fi is "Campus-Guest"; ask the IT desk in Block A for a guest login.`;
   if (has(m, /\b(time|timing|hours|open|close|holiday)\b/)) return `Most offices are open 9 am to 5 pm on weekdays. The library has longer hours: 8 am to 8 pm.`;
-  if (has(m, /^\s*(hi|hello|hey|namaste|good (morning|afternoon|evening))\b/)) return `Hello! I'm ${name}. Ask me about the library, canteen, events or directions on campus.`;
   if (has(m, /\b(weather|movie|cricket|football|soccer|tennis|politics|election|prime minister|president|capital of|stock|crypto|bitcoin|recipe|song|lyrics|joke|riddle|trivia|horoscope|astrology|translate|python|javascript|java|c\+\+|html|css|sql|programming|physics|chemistry|biology|math|equation|write (me )?(a |an )?(poem|essay|code|story|script)|homework)\b/)) {
     return `Sorry, I can only help with campus topics like the library, canteen, events and directions.`;
   }
+  if (has(m, /^\s*(hi|hello|hey|namaste|good (morning|afternoon|evening))\b/)) return `Hello! I'm ${name}. Ask me about the library, canteen, events or directions on campus.`;
   return `I'm ${name}, the campus help-desk bot. I can help with the library, canteen timings, events and directions.`;
 }

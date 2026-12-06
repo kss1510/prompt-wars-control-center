@@ -85,3 +85,26 @@ test('chat_url is guarded as team work and team_flags enforces staff-only RLS', 
   assert.match(migrationSql, /alter table public\.team_flags enable row level security/i);
   assert.match(migrationSql, /revoke all on public\.team_flags from anon, authenticated/i);
 });
+
+test('hidden standings keep own team scores visible while isolating other teams', () => {
+  assert.match(migrationSql, /create or replace view public\.leaderboard_round_scores with \(security_invoker = false\)[\s\S]*or public\.is_team_member\(t\.id\)/i);
+  assert.match(migrationSql, /create or replace view public\.leaderboard with \(security_invoker = false\)[\s\S]*or public\.is_team_member\(t\.id\)/i);
+  assert.match(migrationSql, /read scores with submission access[\s\S]*public\.is_team_member\(s\.team_id\)/i);
+});
+
+test('vercel.json rewrites SPA routes like /projector without intercepting /api or /sounds', async () => {
+  const raw = await readFile(new URL('../../vercel.json', import.meta.url), 'utf8');
+  const cfg = JSON.parse(raw);
+  assert.ok(Array.isArray(cfg.rewrites) && cfg.rewrites.length > 0);
+  const spa = cfg.rewrites.find(r => r.destination === '/index.html');
+  assert.ok(spa, 'must rewrite SPA routes to /index.html');
+  assert.match(spa.source, /api\//);
+  assert.match(spa.source, /sounds\//);
+});
+
+test('auto_submit_round RPC guards grace window and preserves strict direct-insert locks', () => {
+  assert.match(migrationSql, /create or replace function public\.trusted_auto_submit_rpc\(\)/i);
+  assert.match(migrationSql, /create or replace function public\.auto_submit_round\(/i);
+  assert.match(migrationSql, /120 seconds/);
+  assert.match(migrationSql, /grant execute on function public\.auto_submit_round\(smallint, bigint, jsonb\) to authenticated/i);
+});

@@ -1,9 +1,16 @@
-import React from 'react';
+import React, { useEffect } from 'react';
 import { ClipboardText, Flask, X } from '@phosphor-icons/react';
-import { useSyncedNow } from '../lib/clock';
+import { useDeadlineTick, useSyncedNow } from '../lib/clock';
 
 export function Field({label,hint,children}){return <label className="field"><span>{label}</span>{children}{hint&&<small className="hint">{hint}</small>}</label>}
-export function Modal({title,close,children,wide}){return <div className="modal-backdrop" onMouseDown={e=>{if(e.target===e.currentTarget)close()}}><section className={`modal ${wide?'wide':''}`} role="dialog" aria-label={title}><div className="modal-head"><h2>{title}</h2><button className="icon-button" onClick={close} aria-label="Close"><X size={18} weight="duotone"/></button></div>{children}</section></div>}
+export function Modal({title,close,children,wide}){
+  useEffect(()=>{
+    const onKey=e=>{ if(e.key==='Escape') close?.(); };
+    window.addEventListener('keydown',onKey);
+    return ()=>window.removeEventListener('keydown',onKey);
+  },[close]);
+  return <div className="modal-backdrop" onMouseDown={e=>{if(e.target===e.currentTarget)close?.()}}><section className={`modal ${wide?'wide':''}`} role="dialog" aria-modal="true" aria-label={title}><div className="modal-head"><h2>{title}</h2><button className="icon-button" type="button" onClick={close} aria-label="Close"><X size={18} weight="duotone"/></button></div>{children}</section></div>;
+}
 export function PageHead({eyebrow,title,desc,actions}){return <div className="page-head"><div>{eyebrow&&<p className="eyebrow">{eyebrow}</p>}<h1>{title}</h1>{desc&&<p className="muted">{desc}</p>}</div>{actions&&<div className="head-actions">{actions}</div>}</div>}
 export function Stat({label,value,foot,icon:Icon}){return <div className="stat"><div className="stat-top"><span>{label}</span><Icon size={18} weight="duotone"/></div><div className="stat-value">{value}</div><div className="stat-foot">{foot}</div></div>}
 export function Empty({text}){return <div className="empty"><ClipboardText size={24} weight="duotone"/><p>{text}</p></div>}
@@ -24,7 +31,7 @@ export function Countdown({ until }) {
 
 /** Status chip for a round: upcoming / open (with countdown) / closed. */
 export function RoundState({ round }) {
-  const now = useSyncedNow(1000);
+  const now = useDeadlineTick(round?.status === 'open' ? [round] : []);
   if (!round) return null;
   const closed = round.status === 'closed' || (round.closes_at && new Date(round.closes_at).getTime() <= now);
   if (closed) return <span className="tag round-closed">Closed</span>;

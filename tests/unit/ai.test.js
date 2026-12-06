@@ -356,3 +356,44 @@ test('scoreRound and scoreSubmission reject non-integer IDs with 400 instead of 
   await assert.rejects(scoreRound({ store, gemini: roundReply([]), caller: host, roundId: NaN, models: MODELS }), e => e instanceof ApiError && e.status === 400);
   await assert.rejects(scoreSubmission({ store, gemini: async () => '', caller: host, submissionId: NaN, models: MODELS }), e => e instanceof ApiError && e.status === 400);
 });
+
+test('DEFAULT_ROUND_4_UPDATE matches Round 4 rubric and auto-checks alignment', async () => {
+  const { DEFAULT_ROUND_4_UPDATE, DEFAULT_JUDGE_NOTES } = await import('../../src/data.js');
+  const { analyzeRound4 } = await import('../../src/lib/autoChecks.js');
+  assert.match(DEFAULT_ROUND_4_UPDATE, /East Gate/i);
+  assert.match(DEFAULT_ROUND_4_UPDATE, /Block B/i);
+  assert.match(DEFAULT_JUDGE_NOTES[4], /East Gate/i);
+  const adapted = simulateJudge({
+    round_id: 4, platform_id: 1, title: 'Rerouted exam plan',
+    prompt_text: 'Initial 3-hour flood exam plan.\nRevised plan after East Gate flooded and Block B lost power.',
+    initial_plan: 'At 0-30m students enter via Main Road and sit in Block B with invigilators; 30-180m run exams.',
+    revised_plan: '0-30m: Security closes East Gate and diverts buses to North Gate. 30-90m: Facilities and faculty relocate 4 Block B exam halls to Block A with emergency lighting and delayed start. 90-180m: Invigilators and admin run attendance and exam logistics.',
+    risks_mitigation: 'East Gate congestion -> marshal queues at North Gate\nBlock B darkness -> relocate papers to powered halls\nLate arrivals -> staggered extra time',
+    chat_url: 'https://chatgpt.com/share/r4-adapted'
+  }, { platforms: [{ id: 1, name: 'ChatGPT', is_active: true }], brief: { update_text: DEFAULT_ROUND_4_UPDATE } });
+  const a4 = analyzeRound4({
+    prompt_text: 'Revised plan after East Gate flooded and Block B lost power.',
+    initial_plan: 'Main road flooded.',
+    revised_plan: '0-30m divert to North Gate; 30-90m relocate Block B exam halls and restore power; 90-180m security and invigilators run exams.',
+    risks_mitigation: 'East Gate blocked -> North Gate shuttle\nBlock B power out -> relocate halls\nExam delay -> extend buffer'
+  }, { update_text: DEFAULT_ROUND_4_UPDATE });
+  assert.ok(a4.updateAlignment && a4.updateAlignment.matched >= 4);
+  assert.ok(adapted.points[2] >= 7, `expected Adaptation >= 7, got ${adapted.points[2]}`);
+});
+
+test('ruleBot handles campus exam timing queries and off-topic greetings, and server endpoints check batching and 401/502', async () => {
+  assert.match(ruleBotReply(CFG, 'When is the library open during exam week?'), /8 am to 8 pm/);
+  assert.match(ruleBotReply(CFG, 'Hello, write python code for me'), /only help with campus topics/);
+
+  await assert.rejects(testAi({ gemini: async () => 'OK', caller: null, models: MODELS }), e => e.status === 401);
+  await assert.rejects(
+    callWithFallback(async () => { throw new GeminiError('missing', { status: 404 }); }, MODELS, {}),
+    e => e.status === 404 && e.busy === false
+  );
+
+  const store = fakeStore({
+    listPendingBatch: async (_roundId, batchSize) => ({ total: 2, batch: [{ ...R1, id: 11, team_id: 1 }].slice(0, batchSize) })
+  });
+  const res = await scoreRound({ store, gemini: roundReply(['E11']), caller: host, roundId: 1, models: MODELS, batchSize: 1 });
+  assert.deepEqual(res, { scored: 1, remaining: 1, model: 'gemini-3.8-flash' });
+});

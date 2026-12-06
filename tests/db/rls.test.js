@@ -270,15 +270,22 @@ test('leaderboard counts only fully scored, non-rejected work and never double-c
   await t.reject(judge, `select public.save_scores($1, '{1,1,1}'::smallint[])`, [a1], /Rejected submissions cannot be scored/);
 });
 
-test('hosts can hide standings from students (scores included) but staff still see them', async () => {
-  const { t, host, judge, a, teamA, p } = await eventFixture();
+test('hosts can hide standings from students (showing only own team scores) while staff still see all teams', async () => {
+  const { t, host, judge, a, b, teamA, teamB, p } = await eventFixture();
   await t.openRound(1);
   await choose(t, a[0], 1, p.chatgpt);
-  const [{ id }] = await t.as(a[0], ...insertSubmission(teamA, 1));
-  await t.as(judge, `select public.save_scores($1, '{10,5,5}'::smallint[])`, [id]);
+  await choose(t, b[0], 1, p.gemini);
+  const [{ id: subA }] = await t.as(a[0], ...insertSubmission(teamA, 1));
+  const [{ id: subB }] = await t.as(b[0], ...insertSubmission(teamB, 1));
+  await t.as(judge, `select public.save_scores($1, '{10,5,5}'::smallint[])`, [subA]);
+  await t.as(judge, `select public.save_scores($1, '{12,5,5}'::smallint[])`, [subB]);
   await t.as(host, 'update public.event_settings set leaderboard_visible = false');
-  assert.equal((await t.as(a[0], 'select * from public.leaderboard')).length, 0);
-  assert.equal((await t.as(a[0], 'select * from public.scores')).length, 0);
+  const aBoard = await t.as(a[0], 'select team_id, total_points from public.leaderboard');
+  assert.deepEqual(aBoard, [{ team_id: teamA, total_points: 20 }], 'student sees only their own team on leaderboard while hidden');
+  const bRounds = await t.as(b[0], 'select distinct team_id from public.leaderboard_round_scores');
+  assert.deepEqual(bRounds, [{ team_id: teamB }], 'student sees only their own team in leaderboard_round_scores while hidden');
+  const aScores = await t.as(a[0], 'select submission_id from public.scores');
+  assert.ok(aScores.length === 3 && aScores.every(s => s.submission_id === subA), 'student sees only their own team scores while hidden');
   assert.equal((await t.as(judge, 'select * from public.leaderboard')).length, 2);
   const unhidden = await t.as(a[0], 'update public.event_settings set leaderboard_visible = true returning id');
   assert.equal(unhidden.length, 0, 'RLS matches no rows for a student update');
@@ -581,4 +588,37 @@ test('volunteer team flags: staff-only live list, required reason, author or hos
   assert.equal(delOwn.length, 1);
   const delHost = await t.as(host, 'delete from public.team_flags where id = $1 returning id', [f2]);
   assert.equal(delHost.length, 1);
+});
+
+test('auto_submit_round submits partial drafts inside grace window and enforces locks afterward', async () => {
+  const { t, host, a, b, teamA, teamB, p } = await eventFixture();
+  await t.reject(a[0], 'select public.auto_submit_round(1::smallint, $1, $2::jsonb)', [teamA, '{"title":"Early"}'], /has not started/);
+
+  await t.openRound(1);
+  await t.openRound(2);
+  await t.as(host, `select public.host_update_round(1::smallint, 'closed')`);
+
+  // Team A drafted without picking a platform or chat_url; auto_submit_round saves it inside the 120s grace window.
+  await t.reject(a[0], 'select public.auto_submit_round(1::smallint, $1, $2::jsonb)', [teamB, '{"title":"Wrong team"}'], /Only a team member or host/);
+  const [{ id: subA }] = [{ id: (await t.as(a[0], `select public.auto_submit_round(1::smallint, $1, $2::jsonb) as id`, [teamA, JSON.stringify({ title: 'Last-second haiku', prompt_text: 'Short rain haiku' })]))[0].id }];
+  assert.ok(subA > 0);
+  const [savedA] = await t.sql('select status, title, prompt_text, notes, platform_id from public.submissions where id = $1', [subA]);
+  assert.equal(savedA.status, 'Submitted');
+  assert.equal(savedA.title, 'Last-second haiku');
+  assert.match(savedA.notes, /Auto-submitted when timer ended/);
+  assert.ok(savedA.platform_id > 0, 'unused active platform is auto-assigned');
+
+  // Direct INSERT on the closed round must still be blocked by submissions_guard.
+  await choose(t, b[0], 2, p.gemini);
+  await t.as(host, `select public.host_update_round(2::smallint, 'closed')`);
+  await t.reject(b[0], ...insertSubmission(teamB, 2), /not open/);
+
+  // Outside the 120s grace window, student auto-submit is rejected.
+  await t.sql(`update public.rounds set closes_at = now() - interval '180 seconds' where id = 2`);
+  await t.reject(b[0], 'select public.auto_submit_round(2::smallint, $1, $2::jsonb)', [teamB, '{"title":"Too late"}'], /grace window.*expired/i);
+
+  // Under review / Scored submissions cannot be overwritten by auto_submit_round.
+  await t.as(host, `update public.submissions set status = 'Under review' where id = $1`, [subA]);
+  const [skipped] = await t.as(host, `select public.auto_submit_round(1::smallint, $1, $2::jsonb) as id`, [teamA, '{"title":"Overwrite"}']);
+  assert.equal(skipped.id, null);
 });

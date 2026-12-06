@@ -40,6 +40,17 @@ export function createStore(env = process.env) {
       const stale = Date.now() - 180_000;
       return (rows || []).filter(s => s.ai_status !== 'scoring' || new Date(s.updated_at).getTime() < stale);
     },
+    /** Lightweight pending check + full fetch only for the next batch (avoids pulling all 300KB HTML blobs). */
+    async listPendingBatch(roundId, batchSize) {
+      const meta = await one(db.from('submissions').select('id, ai_status, updated_at').eq('round_id', roundId).neq('status', 'Rejected')
+        .in('ai_status', ['pending', 'failed', 'scoring']).order('id', { ascending: true }));
+      const stale = Date.now() - 180_000;
+      const eligible = (meta || []).filter(s => s.ai_status !== 'scoring' || new Date(s.updated_at).getTime() < stale);
+      if (!eligible.length) return { total: 0, batch: [] };
+      const ids = eligible.slice(0, batchSize).map(s => s.id);
+      const batch = await one(db.from('submissions').select('*').in('id', ids).order('id', { ascending: true }));
+      return { total: eligible.length, batch: batch || [] };
+    },
     async getTranscriptsFor(teamIds) {
       if (!teamIds.length) return {};
       const rows = await one(db.from('guardrail_messages').select('team_id, role, content').in('team_id', teamIds).order('id', { ascending: true }));

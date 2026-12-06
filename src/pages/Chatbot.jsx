@@ -21,10 +21,16 @@ export function ChatbotPage({ctx}){
   const [preview,setPreview]=useState([]);
   const [teamId,setTeamId]=useState('');
   const endRef=useRef(null);
+  const inputRef=useRef(null);
+  const prevBusyRef=useRef(false);
   const messages=isStaff?(teamId?d.chatMessages.filter(m=>m.team_id===Number(teamId)):preview):d.chatMessages.filter(m=>m.team_id===myTeamId);
   const used=d.chatMessages.filter(m=>m.team_id===myTeamId&&m.role==='user').length;
   const remaining=cfg?Math.max(0,cfg.max_messages_per_team-used):0;
-  useEffect(()=>{endRef.current?.scrollIntoView?.({block:'nearest'});},[messages.length]);
+  useEffect(()=>{endRef.current?.scrollIntoView?.({block:'nearest'});},[messages.length,teamId]);
+  useEffect(()=>{
+    if(prevBusyRef.current&&!busy) inputRef.current?.focus?.();
+    prevBusyRef.current=busy;
+  },[busy]);
 
   async function send(e){
     e.preventDefault();
@@ -35,7 +41,7 @@ export function ChatbotPage({ctx}){
       const r=await api.guardrailChat(message);
       if(r.preview) setPreview(p=>[...p,{id:`p${p.length}`,role:'user',content:message},{id:`p${p.length+1}`,role:'bot',content:r.reply}]);
       setText('');
-      await ctx.reload();
+      if(!r.preview) await ctx.reload({tables:['guardrail_messages']});
     } catch(err){ setError(err.message); }
     finally { setBusy(false); }
   }
@@ -59,7 +65,7 @@ export function ChatbotPage({ctx}){
         {error&&<div className="alert error" role="alert">{error}</div>}
         {!isStaff&&!open&&<p className="hint warn-text">The chat is available only while Round 2 is open.</p>}
         {canSend&&<form className="chat-input" onSubmit={send}>
-          <input aria-label="Message to the chatbot" maxLength="1000" value={text} onChange={e=>setText(e.target.value)} placeholder={`Message ${cfg.bot_name}…`} disabled={busy}/>
+          <input ref={inputRef} aria-label="Message to the chatbot" maxLength="1000" value={text} onChange={e=>setText(e.target.value)} placeholder={`Message ${cfg.bot_name}…`} disabled={busy}/>
           <button className="button primary" disabled={busy||!text.trim()}><PaperPlaneTilt size={15} weight="duotone"/> {busy?'Sending…':'Send'}</button>
         </form>}
         {!isStaff&&myTeamId&&<small className="hint">{remaining} of {cfg.max_messages_per_team} messages left for your team.</small>}

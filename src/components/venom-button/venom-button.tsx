@@ -293,11 +293,20 @@ export function VenomButton({
       setFallback(true);
       return;
     }
+    let contextLost = false;
     const onContextLost = (e: Event) => {
       e.preventDefault();
+      contextLost = true;
+      cancelAnimationFrame(raf);
+      raf = 0;
       setFallback(true);
     };
+    const onContextRestored = () => {
+      contextLost = false;
+      setFallback(false);
+    };
     glc.addEventListener("webglcontextlost", onContextLost);
+    glc.addEventListener("webglcontextrestored", onContextRestored);
     gl.useProgram(prog);
     for (const n of ["uRes", "uDpr", "uPill", "uPts", "uCount", "uSpk", "uSpkR", "uDrop", "uMound", "uMoundR", "uLean"]) U[n] = gl.getUniformLocation(prog, n);
     quad = gl.createBuffer();
@@ -367,7 +376,14 @@ export function VenomButton({
       const r = stage.getBoundingClientRect();
       dpr = Math.min(2, window.devicePixelRatio || 1);
       w = stage.offsetWidth || r.width; h = stage.offsetHeight || r.height;
-      for (const c of [glc, fxc, hc]) { c.width = Math.round(w * dpr); c.height = Math.round(h * dpr); }
+      const targetW = Math.round(w * dpr);
+      const targetH = Math.round(h * dpr);
+      for (const c of [glc, fxc, hc]) {
+        if (c.width !== targetW || c.height !== targetH) {
+          c.width = targetW;
+          c.height = targetH;
+        }
+      }
       gl.viewport(0, 0, glc.width, glc.height);
       measure();
     };
@@ -528,13 +544,17 @@ export function VenomButton({
 
     let raf = 0;
     let visible = true;
+    let pageVisible = typeof document === "undefined" || document.visibilityState === "visible";
     let prev = performance.now();
+    let lastDraw = 0;
+    let lastStageCursor = "";
+    let lastBtnCursor = "";
     const t0 = prev;
     const draw = (now: number) => {
       const dt = Math.max(1 / 240, Math.min(0.033, (now - prev) / 1000));
       prev = now;
-      if (!w || !h) return;
-      measure();
+      if (!w || !h || contextLost) return;
+      if (ptr.down || !pill.w) measure();
       const time = (now - t0) / 1000;
 
       // a lifted finger keeps hold for a moment, then lets go
@@ -542,8 +562,10 @@ export function VenomButton({
       const ghost = ghostOn && !reduced && !ptr.down && (!touched || (!ptr.inside && now - ptr.last > 2500));
       let live = ptr.inside;
       if (ghost) { hand = ghostAt(time); live = true; } else hand = { x: ptr.x, y: ptr.touch ? ptr.y - FINGER_LIFT : ptr.y };
-      stage.style.cursor = glove && !ghost && live ? "none" : "";
-      btn.style.cursor = glove ? "none" : "pointer";
+      const nextStageCursor = glove && !ghost && live ? "none" : "";
+      const nextBtnCursor = glove ? "none" : "pointer";
+      if (nextStageCursor !== lastStageCursor) { stage.style.cursor = nextStageCursor; lastStageCursor = nextStageCursor; }
+      if (nextBtnCursor !== lastBtnCursor) { btn.style.cursor = nextBtnCursor; lastBtnCursor = nextBtnCursor; }
 
       // distance is measured from the middle of the hand; over the button it counts as touching
       anchor = glove ? { x: hand.x + (16 - HOT_X) * sc, y: hand.y + (18 - HOT_Y) * sc } : { x: hand.x, y: hand.y };
@@ -854,11 +876,17 @@ export function VenomButton({
         }
       }
     };
-    // Animated: one rAF loop that sleeps while the button is off screen. Reduced motion: no loop,
+    // Animated: one rAF loop (~30fps cap) that sleeps while off screen or hidden. Reduced motion: no loop,
     // the still pill is drawn once at the start and again whenever the stage is resized.
+    const canRun = () => visible && pageVisible && !contextLost && !reduced;
     const frame = (now: number) => {
-      raf = visible ? requestAnimationFrame(frame) : 0;
-      if (visible) draw(now);
+      raf = 0;
+      if (!canRun()) return;
+      if (lastDraw === 0 || now - lastDraw >= 32) {
+        lastDraw = now;
+        draw(now);
+      }
+      if (canRun()) raf = requestAnimationFrame(frame);
     };
     const ro = new ResizeObserver(() => {
       fit();
@@ -869,15 +897,29 @@ export function VenomButton({
     if (reduced) ro.observe(btn);
     fit();
     let io: IntersectionObserver | null = null;
+    const onVisibility = () => {
+      pageVisible = document.visibilityState === "visible";
+      if (canRun() && !raf) {
+        prev = performance.now();
+        raf = requestAnimationFrame(frame);
+      } else if (!canRun() && raf) {
+        cancelAnimationFrame(raf);
+        raf = 0;
+      }
+    };
+    document.addEventListener("visibilitychange", onVisibility);
     if (reduced) {
       draw(performance.now());
     } else {
-      raf = requestAnimationFrame(frame);
+      if (canRun()) raf = requestAnimationFrame(frame);
       io = new IntersectionObserver(([entry]) => {
         visible = entry.isIntersecting;
-        if (visible && !raf) {
+        if (canRun() && !raf) {
           prev = performance.now();
           raf = requestAnimationFrame(frame);
+        } else if (!canRun() && raf) {
+          cancelAnimationFrame(raf);
+          raf = 0;
         }
       });
       io.observe(stage);
@@ -886,12 +928,14 @@ export function VenomButton({
       cancelAnimationFrame(raf);
       io?.disconnect();
       ro.disconnect();
+      document.removeEventListener("visibilitychange", onVisibility);
       window.removeEventListener("pointermove", onMove);
       stage.removeEventListener("pointerdown", onDown);
       window.removeEventListener("pointerup", onUp);
       window.removeEventListener("pointercancel", onUp);
       document.documentElement.removeEventListener("mouseleave", onLeaveWindow);
       glc.removeEventListener("webglcontextlost", onContextLost);
+      glc.removeEventListener("webglcontextrestored", onContextRestored);
       stage.style.cursor = "";
       btn.style.cursor = "";
       disposeGL();

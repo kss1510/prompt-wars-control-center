@@ -131,6 +131,7 @@ export function createSupabaseApi(supabase) {
         need.add('submissions'); need.add('scores'); need.add('roundScores');
         if (host) need.add('audit');
       }
+      if (set.has('round_judge_notes') && staff) need.add('judgeNotes');
       if (!need.size) return currentData;
       const queries = {
         teams: () => run(supabase.from('teams').select('id,name,member_names,member_roles,created_at').order('name')),
@@ -147,7 +148,8 @@ export function createSupabaseApi(supabase) {
         chatMessages: () => run(supabase.from('guardrail_messages').select('id,team_id,role,content,created_at').order('id')),
         profiles: () => run(supabase.from('profiles').select('id,full_name,email,role').order('full_name')),
         teamFlags: () => run(supabase.from('team_flags').select('id,team_id,round_id,reason,flagged_by,created_at').order('created_at', { ascending: false })),
-        audit: () => run(supabase.from('audit_log').select('*').order('created_at', { ascending: false }).limit(200))
+        audit: () => run(supabase.from('audit_log').select('*').order('created_at', { ascending: false }).limit(200)),
+        judgeNotes: () => run(supabase.from('round_judge_notes').select('*').order('round_id'))
       };
       const keys = [...need];
       const values = await Promise.all(keys.map(k => queries[k]()));
@@ -177,7 +179,9 @@ export function createSupabaseApi(supabase) {
       run(supabase.rpc('host_set_round_platform', { p_team: teamId, p_round: roundId, p_platform: platformId, p_reason: reason })),
 
     submit: fields => run(supabase.from('submissions').insert(clean(pick(fields, ['team_id', 'round_id', ...SUBMISSION_FIELDS]))).select('id').single()),
+    getSubmissionHtml: async id => (await run(supabase.from('submissions').select('artifact_html').eq('id', id).maybeSingle()))?.artifact_html ?? null,
     updateSubmission: (id, fields) => run(supabase.from('submissions').update(clean(pick(fields, SUBMISSION_FIELDS))).eq('id', id).select('id').single()),
+    autoSubmitRound: (roundId, teamId = null, fields = {}) => run(supabase.rpc('auto_submit_round', { p_round: roundId, p_team: teamId, p_fields: clean(pick(fields || {}, SUBMISSION_FIELDS)) })),
     setStatus: (id, status, rejection_reason = null) =>
       run(supabase.from('submissions').update(status === 'Rejected' ? { status, rejection_reason } : { status }).eq('id', id).select('id').single()),
     setDemoVerified: (id, value) => run(supabase.from('submissions').update({ demo_verified: value }).eq('id', id).select('id').single()),
