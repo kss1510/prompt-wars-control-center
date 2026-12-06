@@ -7,6 +7,7 @@ import { buildLeaderboard, roundFor, teamRegistrationError, isRoundAccepting, is
 import { serverNow, syncClockWithOrigin } from './lib/clock';
 import { DemoBanner } from './components/ui';
 import { Overview } from './pages/Overview';
+import { VenomButton } from '@/components/venom-button';
 import { TopographicLines } from './components/ui/topographic-lines';
 import { Sidebar, MobileTopBar } from './components/Sidebar';
 import { ImmersiveOverlay } from './components/ImmersiveOverlay';
@@ -83,6 +84,7 @@ export default function App() {
   const [saving, setSaving] = useState(false);
   const [sidebarCollapsed, setSidebarCollapsed] = useState(() => { try { return localStorage.getItem('pw-sidebar-collapsed') === '1'; } catch { return false; } });
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
+  const [previewAuthScreen, setPreviewAuthScreen] = useState(false);
 
   const dRef = useRef(d);
   const sessionRef = useRef(session);
@@ -195,6 +197,7 @@ export default function App() {
       queuedRef.current = null;
       setSession(next);
       setAuthChecked(true);
+      setPreviewAuthScreen(false);
       if (!next) { setD(null); setLoading(false); setPage('overview'); }
     });
     return () => { active = false; unsub?.(); };
@@ -420,7 +423,9 @@ export default function App() {
   }
   if (!authChecked) return <>{rootBackdrop}<div className="center-screen"><div className="spinner" /><p>Loading your event workspace…</p></div></>;
   if (!session) return <>{rootBackdrop}{api.mode === 'demo'
-    ? <DemoPersonaScreen personas={api.personas()} pick={id => api.auth.signIn(id)} onReset={() => { api.reset(); say('Demo data reset.'); }} notice={notice} />
+    ? (previewAuthScreen
+        ? <AuthScreen api={api} demoPreview onBackToDemo={() => setPreviewAuthScreen(false)} />
+        : <DemoPersonaScreen personas={api.personas()} pick={id => api.auth.signIn(id)} onReset={() => { api.reset(); say('Demo data reset.'); }} onPreviewSignIn={() => setPreviewAuthScreen(true)} notice={notice} />)
     : <AuthScreen api={api} />}</>;
   if (loading && !d) return <>{rootBackdrop}<div className="center-screen"><div className="spinner" /><p>Loading your event workspace…</p></div></>;
   if (error && !d) return <>{rootBackdrop}<div className="center-screen"><div className="auth-card"><ShieldCheck size={34} weight="duotone" /><h1>Account setup incomplete</h1><p>{error}</p><p>Sign out and sign in again. If this persists, ask the host to check the database setup and migrations.</p><button className="button primary" onClick={loadData}>Retry</button><button className="button" onClick={signOut}>Sign out</button></div></div></>;
@@ -488,7 +493,7 @@ export default function App() {
 
 function SetupScreen() { return <div className="center-screen"><div className="auth-card setup-card"><span className="logo large">PW</span><p className="eyebrow">AI Survival Arena</p><h1>Connect your event workspace</h1><p>This React app is ready for Supabase. Create a project, run the SQL setup, then add your project URL and publishable key to <code>.env</code>.</p><ol><li>Create a Supabase project at <a href="https://supabase.com/dashboard" target="_blank" rel="noreferrer">supabase.com/dashboard</a>.</li><li>In the SQL Editor run <code>supabase/schema.sql</code>, then each file in <code>supabase/migrations/</code> in order.</li><li>Copy <code>.env.example</code> to <code>.env</code> and fill in the Project URL and publishable key.</li><li>Restart <code>npm run dev</code>.</li></ol><div className="alert info">Want to rehearse first? Run <code>npm run dev:demo</code> for a local demo with sample data.</div><div className="alert info">Never put a Supabase service-role secret in a browser app.</div></div></div> }
 
-function AuthScreen({ api }) {
+function AuthScreen({ api, demoPreview = false, onBackToDemo }) {
   const [mode, setMode] = useState('signin');
   const [kind, setKind] = useState('team');
   const [email, setEmail] = useState('');
@@ -504,6 +509,10 @@ function AuthScreen({ api }) {
   const others = names.slice(fullName.trim() ? 1 : 0);
   async function submit(e) {
     e.preventDefault(); setError(''); setNotice('');
+    if (demoPreview) {
+      setNotice('Demo preview — real sign-in requires Supabase auth');
+      return;
+    }
     if (mode === 'signup' && kind === 'team') {
       const problem = teamRegistrationError({ teamName, names, roles, min, max });
       if (problem) { setError(problem); return; }
@@ -519,11 +528,17 @@ function AuthScreen({ api }) {
     } catch (err) { setError(err.message); } finally { setSaving(false); }
   }
   const signup = mode === 'signup';
-  return <div className="center-screen auth-bg"><div className="auth-card"><span className="logo large">PW</span><p className="eyebrow">ACM GITAM AI/ML Domain · Event workspace</p><h1>{signup ? 'Join Prompt Wars' : 'Welcome back'}</h1>
+  return <div className="center-screen auth-bg"><div className="auth-card">
+    {demoPreview && onBackToDemo && (
+      <div className="demo-preview-back">
+        <button type="button" className="text-button" onClick={onBackToDemo}>← Back to Demo Personas</button>
+      </div>
+    )}
+    <span className="logo large">PW</span><p className="eyebrow">ACM GITAM AI/ML Domain · Event workspace</p><h1>{signup ? 'Join Prompt Wars' : 'Welcome back'}</h1>
     <p className="muted">{signup ? (kind === 'team' ? 'One person per team registers: you sign in and submit for the whole team.' : 'For organizers and judges. The host gives your account its access after you sign up.') : 'Sign in to access your team’s event workspace.'}</p>
     {signup && <div className="segmented" role="radiogroup" aria-label="Account type"><button type="button" role="radio" aria-checked={kind === 'team'} className={kind === 'team' ? 'active' : ''} onClick={() => { setKind('team'); setError(''); }}>Register a team</button><button type="button" role="radio" aria-checked={kind === 'organizer'} className={kind === 'organizer' ? 'active' : ''} onClick={() => { setKind('organizer'); setError(''); }}>Organizer / judge</button></div>}
-    {error && <div className="alert error" role="alert">{error}</div>}{notice && <div className="alert success">{notice}</div>}
-    <form onSubmit={submit} noValidate={signup && kind === 'team'}>
+    {error && <div className="alert error" role="alert">{error}</div>}{notice && <div className="alert success" role="status">{notice}</div>}
+    <form onSubmit={submit} noValidate={(signup && kind === 'team') || demoPreview}>
       {signup && <label className="field"><span>{kind === 'team' ? 'Your full name (team representative)' : 'Full name'}</span><input required value={fullName} onChange={e => setFullName(e.target.value)} autoComplete="name" maxLength="80" /></label>}
       <label className="field"><span>Email</span><input type="email" required autoComplete="email" value={email} onChange={e => setEmail(e.target.value)} /></label>
       <label className="field"><span>Password</span><input type="password" required minLength="8" autoComplete={signup ? 'new-password' : 'current-password'} value={password} onChange={e => setPassword(e.target.value)} /></label>
@@ -531,15 +546,38 @@ function AuthScreen({ api }) {
         <label className="field"><span>Team name</span><input required maxLength="60" value={teamName} onChange={e => setTeamName(e.target.value)} placeholder="e.g. Prompt Pioneers" /></label>
         <RosterEditor rows={rows} onChange={setRows} firstLabel="You (team representative)" firstName={fullName} hint={`Team size: ${names.length} including you (needs ${min}–${max}). Teammates don’t need accounts.`} />
       </>}
-      <button disabled={saving} className="button primary full">{saving ? 'Please wait…' : signup ? (kind === 'team' ? 'Create account & register team' : 'Create account') : 'Sign in'}</button>
+      {!signup ? (
+        <div className="auth-venom-wrap">
+          <VenomButton
+            autoplay
+            type="submit"
+            disabled={saving}
+            label={saving ? 'Please wait…' : 'Sign in'}
+            cursor="native"
+            height={146}
+            strands={5}
+            sense={150}
+            reach={68}
+            release={108}
+          />
+        </div>
+      ) : (
+        <button disabled={saving} className="button primary full">
+          {saving ? 'Please wait…' : kind === 'team' ? 'Create account & register team' : 'Create account'}
+        </button>
+      )}
     </form>
     <p className="auth-switch">{signup ? 'Already registered?' : 'New to Prompt Wars?'} <button onClick={() => { setMode(signup ? 'signin' : 'signup'); setError(''); setNotice(''); }}>{signup ? 'Sign in' : 'Create account'}</button></p>
     <p className="security-note"><ShieldCheck size={14} weight="duotone" /> Judge and host access is given by the event host, never chosen at sign-up.</p></div></div>;
 }
 
-function DemoPersonaScreen({ personas, pick, onReset, notice }) {
+function DemoPersonaScreen({ personas, pick, onReset, onPreviewSignIn, notice }) {
   const group = role => personas.filter(p => p.role === role);
   return <div className="center-screen auth-bg"><div className="auth-card"><span className="logo large">PW</span><p className="eyebrow">Demo mode · Sample data only</p><h1>Choose a demo persona</h1><p className="muted">Rehearse the event workflow with fictional teams. Data stays in this browser and is never sent to Supabase. Personas are not real sign-in or authorization.</p>{notice && <div className="alert success">{notice}</div>}
     {['host', 'judge', 'student'].map(role => <div key={role} className="persona-group"><div className="rubric-label">{role}s</div>{group(role).map(p => <button key={p.id} className="button full persona" onClick={() => pick(p.id)}>{p.full_name}</button>)}</div>)}
-    <button className="text-button" onClick={onReset}>Reset demo data</button></div></div>;
+    <div className="demo-persona-footer">
+      <button type="button" className="text-button" onClick={onReset}>Reset demo data</button>
+      <button type="button" className="text-button" onClick={onPreviewSignIn}>Preview Sign-In page</button>
+    </div>
+  </div></div>;
 }

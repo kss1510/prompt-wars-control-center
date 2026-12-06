@@ -175,9 +175,8 @@ export function useImmersiveMode({ enabled = true } = {}) {
         return;
       }
 
-      // First visible frame in fullscreen starts immediately in 'hold' with bars already in place.
+      // First visible frame in fullscreen starts immediately in 'hold' with bars already in place (silent).
       setPhase('hold');
-      stopAudioRef.current = playWesternWindWhistle();
 
       const tReveal = window.setTimeout(() => {
         setPhase('reveal');
@@ -215,7 +214,6 @@ export function useImmersiveMode({ enabled = true } = {}) {
       document.exitFullscreen?.().catch(() => {});
       return;
     }
-    unlockImmersiveAudio();
     document.documentElement.requestFullscreen?.().catch(() => {});
   }, [enabled]);
 

@@ -6,8 +6,10 @@ export const DEFAULT_PROJECTOR_SYNC_STATE = {
   volume: 0.8,
   muted: false,
   missionPassed: null,
+  winnerReveal: null,
   redAlert: null,
   timerSync: null,
+  eventStartsAt: null,
   updatedAt: 0
 };
 
@@ -47,6 +49,10 @@ export function readProjectorSyncState(storage = globalThis.localStorage, now = 
     const vol = Number.isFinite(Number(parsed.volume))
       ? Math.max(0, Math.min(1, Number(parsed.volume)))
       : DEFAULT_PROJECTOR_SYNC_STATE.volume;
+    const rawStartsAt = parsed.eventStartsAt === null || parsed.eventStartsAt === undefined
+      ? null
+      : Number(parsed.eventStartsAt);
+    const eventStartsAt = Number.isFinite(rawStartsAt) && rawStartsAt > 0 ? rawStartsAt : null;
     return {
       ...DEFAULT_PROJECTOR_SYNC_STATE,
       ...parsed,
@@ -55,7 +61,9 @@ export function readProjectorSyncState(storage = globalThis.localStorage, now = 
         : 'auto',
       volume: vol,
       muted: Boolean(parsed.muted ?? vol === 0),
+      winnerReveal: parsed.winnerReveal && typeof parsed.winnerReveal === 'object' ? parsed.winnerReveal : null,
       redAlert: alert,
+      eventStartsAt,
       updatedAt: Number(parsed.updatedAt) || 0
     };
   } catch {
