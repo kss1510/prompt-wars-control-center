@@ -29,6 +29,9 @@ export const CHAT_BUDGET_MS = 20_000;
 export const TEST_TIMEOUT_MS = 20_000;
 const MIN_ATTEMPT_MS = 5_000;
 const short = model => String(model).replace(/^gemini-/, '');
+const logEvent = (level, tag, payload) => {
+  try { console[level](`${tag} ${JSON.stringify(payload)}`); } catch { /* logging never breaks calls */ }
+};
 
 /** Try each model in turn before `deadline`; move on when one is busy / out of quota / unknown / slow.
  *  Returns { text, model }. On failure the error message names what happened to every model tried. */
@@ -42,7 +45,9 @@ export async function callWithFallback(gemini, models, opts, { deadline = Date.n
     catch (error) {
       last = error;
       tried.push(`${short(model)}: ${error.message}`);
-      if (!(error.busy || error.status === 404 || error.status === 429)) break;
+      const willFallback = Boolean(error.busy || error.status === 404 || error.status === 429);
+      logEvent('warn', '[ai-fallback]', { model, status: error.status ?? 0, busy: Boolean(error.busy), willFallback, reason: error.message });
+      if (!willFallback) break;
     }
   }
   if (!last) throw Object.assign(new Error(models.length ? 'Ran out of time before the AI could answer.' : 'No AI model is configured.'), { busy: true });
@@ -91,15 +96,18 @@ export async function scoreRound({ store, gemini, caller, roundId, models, batch
     }, { deadline: started + JUDGE_BUDGET_MS, perModelMs: 25_000 });
     const results = parseRoundOutput(text, roundId, batch.map(entryLabel));
     let scored = 0;
+    const skipped = [];
     await Promise.all(batch.map(async s => {
       const r = results.get(entryLabel(s));
       if (!r) {
+        skipped.push(entryLabel(s));
         await store.markSubmission(s.id, 'failed', 'The AI judge skipped this entry; it will be retried.');
         return;
       }
       await store.recordScores(s.id, r.points, r.reasons, model, r.flagged);
       scored++;
     }));
+    logEvent('log', '[ai-score-round]', { roundId, batchSize: batch.length, totalPending, scored, remaining: totalPending - scored, skipped, model, ms: Date.now() - started });
     return { scored, remaining: totalPending - scored, model };
   } catch (error) {
     await Promise.all(batch.map(s => store.markSubmission(s.id, 'failed', error.message).catch(() => {})));
@@ -135,6 +143,7 @@ export async function scoreSubmission({ store, gemini, caller, submissionId, mod
     }, { deadline: started + JUDGE_BUDGET_MS, perModelMs: 25_000 });
     const result = parseJudgeOutput(text, sub.round_id);
     const total = await store.recordScores(sub.id, result.points, result.reasons, model, result.flagged);
+    logEvent('log', '[ai-score]', { submissionId: sub.id, roundId: sub.round_id, total, flagged: result.flagged, model, ms: Date.now() - started });
     return { status: 'scored', total, model, ...result };
   } catch (error) {
     await store.markSubmission(sub.id, 'failed', error.message).catch(() => {});
@@ -193,7 +202,10 @@ export async function chatTurn({ store, gemini, caller, message, engine = 'rules
       }, { deadline: Date.now() + CHAT_BUDGET_MS, perModelMs: 10_000 });
       reply = res.text;
       used = 'ai';
-    } catch { reply = null; /* busy or failing: the built-in bot answers so Round 2 never stalls */ }
+    } catch (err) {
+      logEvent('warn', '[guardrail-chat]', { fallback: 'ai->rules', teamId, reason: err?.message || String(err) });
+      reply = null; /* busy or failing: the built-in bot answers so Round 2 never stalls */
+    }
   }
   if (!reply) reply = ruleBotReply(cfg, text);
   reply = reply.trim().slice(0, 3000);

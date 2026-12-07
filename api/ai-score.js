@@ -5,4 +5,4 @@ import { scoreSubmission } from './_lib/core.js';
 export const config = { maxDuration: 60 };
 
 export default jsonHandler(({ store, gemini, caller, body, judgeModels }) =>
-  scoreSubmission({ store, gemini, caller, submissionId: Number(body.submissionId), models: judgeModels }));
+  scoreSubmission({ store, gemini, caller, submissionId: Number(body.submissionId), models: judgeModels }), { route: '/api/ai-score' });

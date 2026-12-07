@@ -4,4 +4,4 @@ import { testAi } from './_lib/core.js';
 
 export const config = { maxDuration: 30 };
 
-export default jsonHandler(({ gemini, caller, judgeModels }) => testAi({ gemini, caller, models: judgeModels }));
+export default jsonHandler(({ gemini, caller, judgeModels }) => testAi({ gemini, caller, models: judgeModels }), { route: '/api/ai-test' });

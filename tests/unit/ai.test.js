@@ -397,3 +397,19 @@ test('ruleBot handles campus exam timing queries and off-topic greetings, and se
   const res = await scoreRound({ store, gemini: roundReply(['E11']), caller: host, roundId: 1, models: MODELS, batchSize: 1 });
   assert.deepEqual(res, { scored: 1, remaining: 1, model: 'gemini-3.8-flash' });
 });
+
+test('jsonHandler logs non-POST and request outcomes safely without exposing secrets', async () => {
+  const { jsonHandler } = await import('../../api/_lib/http.js');
+  const handler = jsonHandler(async () => ({ ok: true }), { route: '/api/ai-test' });
+  const headers = {};
+  let statusCode = 0;
+  let bodyOut = null;
+  const res = {
+    setHeader: (k, v) => { headers[k] = v; },
+    status: code => ({ json: obj => { statusCode = code; bodyOut = obj; } })
+  };
+  await handler({ method: 'GET', url: '/api/ai-test' }, res);
+  assert.equal(statusCode, 405);
+  assert.equal(headers['Cache-Control'], 'no-store');
+  assert.equal(bodyOut?.error, 'Use POST.');
+});

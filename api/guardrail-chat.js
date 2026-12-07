@@ -6,4 +6,4 @@ import { chatTurn } from './_lib/core.js';
 export const config = { maxDuration: 30 };
 
 export default jsonHandler(({ store, gemini, caller, body, chatModels, chatEngine }) =>
-  chatTurn({ store, gemini, caller, message: body.message, engine: chatEngine, chatModels }));
+  chatTurn({ store, gemini, caller, message: body.message, engine: chatEngine, chatModels }), { route: '/api/guardrail-chat' });

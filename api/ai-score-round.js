@@ -6,4 +6,4 @@ import { scoreRound } from './_lib/core.js';
 export const config = { maxDuration: 60 };
 
 export default jsonHandler(({ store, gemini, caller, body, judgeModels }) =>
-  scoreRound({ store, gemini, caller, roundId: Number(body.roundId), models: judgeModels }));
+  scoreRound({ store, gemini, caller, roundId: Number(body.roundId), models: judgeModels }), { route: '/api/ai-score-round' });
