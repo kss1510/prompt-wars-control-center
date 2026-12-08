@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { Suspense, lazy, useEffect, useRef, useState } from 'react';
 import { MemberChips, RosterEditor, rosterRows, rosterArrays } from '../components/roster.jsx';
 import { ROUNDS, MAX_TOTAL } from '../data';
 import { readinessChecks, isRoundAccepting, roundFor, normalizeNames, teamRegistrationError, formatTeamSize } from '../lib/rules';
@@ -6,6 +6,8 @@ import { useDeadlineTick } from '../lib/clock';
 import { PageHead, Stat, Empty, StatusBadge, RoundState, Field } from '../components/ui';
 import { PlatformPicker } from '../components/PlatformPicker';
 import { ArrowUpRight, CaretDown, CheckCircle, ClipboardText, Eye, EyeSlash, FilePlus, Pulse, Trophy, UserCheck, Users, WarningCircle } from '@phosphor-icons/react';
+
+const VenomButton = lazy(() => import('@/components/venom-button').then(m => ({ default: m.VenomButton })));
 
 export function Overview({ctx}){
   const {d,profile,api,act,saving,isHost,isStaff,myTeamId}=ctx;
@@ -166,7 +168,25 @@ function RegisterTeam({ctx}){
       <Field label="Team name"><input maxLength="60" value={teamName} onChange={e=>setTeamName(e.target.value)} placeholder="e.g. Prompt Pioneers"/></Field>
       <RosterEditor rows={rows} onChange={setRows} firstLabel="You (team representative)" hint={`Team size: ${names.length} including you (needs ${formatTeamSize(min,max)}).`}/>
       {problem&&<div className="alert error" role="alert">{problem}</div>}
-      <div className="modal-actions"><span className="muted">Organizer or judge? Don’t register — ask the host for access.</span><button className="button primary" disabled={saving}>{saving?'Registering…':'Register team'}</button></div>
+      <div className="overview-venom-actions">
+        <span className="muted">Organizer or judge? Don’t register — ask the host for access.</span>
+        <div className="overview-venom-wrap">
+          <Suspense fallback={<button type="submit" className="button primary" disabled={saving}>{saving ? 'Registering…' : 'Register team'}</button>}>
+            <VenomButton
+              autoplay
+              type="submit"
+              disabled={saving}
+              label={saving ? 'Registering…' : 'Register team'}
+              cursor="native"
+              height={120}
+              strands={5}
+              sense={130}
+              reach={58}
+              release={90}
+            />
+          </Suspense>
+        </div>
+      </div>
     </form></section>;
 }
 

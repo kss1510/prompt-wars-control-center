@@ -3,13 +3,16 @@ export const PROJECTOR_SYNC_KEY = 'pw-projector-sync-v1';
 
 export const DEFAULT_PROJECTOR_SYNC_STATE = {
   viewOverride: 'auto',
+  forceShowStandings: false,
   volume: 0.8,
   muted: false,
   missionPassed: null,
   winnerReveal: null,
+  confettiBurstId: 0,
   redAlert: null,
   timerSync: null,
   eventStartsAt: null,
+  activeBgmTrack: null,
   updatedAt: 0
 };
 
@@ -59,9 +62,11 @@ export function readProjectorSyncState(storage = globalThis.localStorage, now = 
       viewOverride: ['auto', 'timer', 'leaderboard', 'suspense'].includes(parsed.viewOverride)
         ? parsed.viewOverride
         : 'auto',
+      forceShowStandings: Boolean(parsed.forceShowStandings),
       volume: vol,
       muted: Boolean(parsed.muted ?? vol === 0),
       winnerReveal: parsed.winnerReveal && typeof parsed.winnerReveal === 'object' ? parsed.winnerReveal : null,
+      confettiBurstId: Math.max(0, Number(parsed.confettiBurstId) || 0),
       redAlert: alert,
       eventStartsAt,
       updatedAt: Number(parsed.updatedAt) || 0

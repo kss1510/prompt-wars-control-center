@@ -18,8 +18,7 @@ import {
   Crown,
   Eye,
   EyeSlash,
-  Heartbeat,
-  MusicNotes,
+  Lightning,
   PauseCircle,
   Play,
   Plus,
@@ -41,6 +40,50 @@ const VIEW_MODES = [
   { id: 'leaderboard', label: 'Leaderboard', Icon: Ranking },
   { id: 'suspense', label: 'Suspense', Icon: EyeSlash }
 ];
+
+const ROUND_BGM_DECK = [
+  {
+    roundId: 1,
+    code: 'R1',
+    name: 'Prompt Golf',
+    label: 'R1 · Prompt Golf',
+    intro: { id: 'r1-intro', slot: 'intro', title: 'The Less I Know The Better', src: '/audio/r1-intro.mp3', loop: false },
+    last30s: { id: 'r1-last-30s', slot: 'last30', title: 'Run Boy Run', src: '/audio/r1-last-30s.mp3', loop: false }
+  },
+  {
+    roundId: 2,
+    code: 'R2',
+    name: 'Guardrail Challenge',
+    label: 'R2 · Guardrail Challenge',
+    intro: { id: 'r2-intro', slot: 'intro', title: '007 Theme', src: '/audio/r2-intro.mp3', loop: false },
+    last30s: { id: 'r2-last-30s', slot: 'last30', title: 'Mombasa (Inception)', src: '/audio/r2-last-30s.mp3', loop: false }
+  },
+  {
+    roundId: 3,
+    code: 'R3',
+    name: 'Artifact Forge',
+    label: 'R3 · Artifact Forge',
+    intro: { id: 'r3-intro', slot: 'intro', title: 'Mission: Impossible', src: '/audio/r3-intro.mp3', loop: false },
+    last30s: { id: 'r3-last-30s', slot: 'last30', title: 'Supermarine (Dunkirk)', src: '/audio/r3-last-30s.mp3', loop: false }
+  },
+  {
+    roundId: 4,
+    code: 'R4',
+    name: 'AI Survival Dilemma',
+    label: 'R4 · AI Survival Dilemma',
+    intro: { id: 'r4-intro', slot: 'intro', title: 'F1 Theme', src: '/audio/r4-intro.mp3', loop: false },
+    last30s: { id: 'r4-last-30s', slot: 'last30', title: 'Can You Hear The Music', src: '/audio/r4-last-30s.mp3', loop: false }
+  }
+];
+
+const ALL_BGM_TRACKS = ROUND_BGM_DECK.flatMap(r => [r.intro, r.last30s]);
+
+function formatSeconds(sec) {
+  const safe = Math.max(0, Math.floor(Number(sec) || 0));
+  const mins = Math.floor(safe / 60);
+  const rem = safe % 60;
+  return `${mins}:${String(rem).padStart(2, '0')}`;
+}
 
 function EqualizerBars() {
   return (
@@ -133,8 +176,6 @@ export function ProjectorControl({ ctx }) {
   const channelRef = useRef(null);
   const localAudioRef = useRef(null);
   const localMissionAudioRef = useRef(null);
-  const localTestSfxRef = useRef(null);
-  const redAlertMissingRef = useRef(false);
   const projectorWinRef = useRef(null);
   const cueTimerRef = useRef(null);
   const alertPreviewTimerRef = useRef(null);
@@ -152,18 +193,24 @@ export function ProjectorControl({ ctx }) {
     if (pct > 0) prevVolumeRef.current = pct;
     return initialSync.muted ? 0 : pct;
   });
-  const [viewOverride, setViewOverride] = useState(() => initialSync.viewOverride || 'auto');
+  const [viewOverride, setViewOverride] = useState('auto');
+  const [forceShowStandings, setForceShowStandings] = useState(() => Boolean(initialSync.forceShowStandings));
   const [projectorState, setProjectorState] = useState(null);
-  const [localBgm, setLocalBgm] = useState(false);
+  const [activeBgmTrack, setActiveBgmTrack] = useState(() => initialSync.activeBgmTrack || null);
+  const [missingTracks, setMissingTracks] = useState({});
+  const [trackProgress, setTrackProgress] = useState({ trackId: null, currentTime: 0, duration: 0 });
+  const [autoTriggerLast30s, setAutoTriggerLast30s] = useState(true);
   const [activeCue, setActiveCue] = useState(null);
+  const autoTriggeredKeysRef = useRef(new Set());
   const [previewAlert, setPreviewAlert] = useState(() => initialSync.redAlert?.text || null);
   const [missionPassed, setMissionPassed] = useState(() => initialSync.missionPassed || null);
   const [winnerReveal, setWinnerReveal] = useState(() => initialSync.winnerReveal || null);
+  const [confettiBurstId, setConfettiBurstId] = useState(() => Number(initialSync.confettiBurstId || 0));
+  const lastBurstIdRef = useRef(Number(initialSync.confettiBurstId || 0));
   const [eventStartsAt, setEventStartsAt] = useState(() => initialSync.eventStartsAt ?? null);
   const [countdownInput, setCountdownInput] = useState('10');
   const [customAlertText, setCustomAlertText] = useState('');
   const [audioHint, setAudioHint] = useState('');
-  const [fullscreenHint, setFullscreenHint] = useState('');
   const [selectedRoundId, setSelectedRoundId] = useState(null);
   const [minutesInput, setMinutesInput] = useState('');
   const [deadlineEpoch, setDeadlineEpoch] = useState(0);
@@ -178,13 +225,53 @@ export function ProjectorControl({ ctx }) {
       localAudioRef.current = createProjectorAudio();
     }
     localAudioRef.current.setVolume(volumeRef.current / 100);
+    localAudioRef.current.preloadTracks?.(ALL_BGM_TRACKS);
+  }, []);
+
+  // Verify each configured BGM MP3 exists in public/audio/ so missing files surface immediately on buttons.
+  useEffect(() => {
+    if (typeof fetch !== 'function') return undefined;
+    let cancelled = false;
+    (async () => {
+      const results = await Promise.all(
+        ALL_BGM_TRACKS.map(async (track) => {
+          const filename = String(track.src || '').split('/').pop() || `${track.id}.mp3`;
+          try {
+            const res = await fetch(track.src, { method: 'HEAD' });
+            const ct = res.headers.get('content-type') || '';
+            if (!res.ok || ct.includes('text/html')) {
+              return [track.id, filename];
+            }
+            return null;
+          } catch {
+            return [track.id, filename];
+          }
+        })
+      );
+      if (cancelled) return;
+      const missingMap = {};
+      for (const item of results) {
+        if (item) missingMap[item[0]] = item[1];
+      }
+      setMissingTracks(missingMap);
+    })();
+    return () => { cancelled = true; };
   }, []);
 
   const nowSnapshot = serverNow();
   const previewState = useMemo(
-    () => resolveProjectorState({ rounds: d.rounds, submissions: d.submissions, settings: d.settings, viewOverride, now: serverNow() }),
-    [d.rounds, d.submissions, d.settings, viewOverride, deadlineEpoch]
+    () =>
+      resolveProjectorState({
+        rounds: d.rounds,
+        submissions: d.submissions,
+        settings: d.settings,
+        viewOverride,
+        forceShowStandings,
+        now: serverNow()
+      }),
+    [d.rounds, d.submissions, d.settings, viewOverride, forceShowStandings, deadlineEpoch]
   );
+  const prevRound4ActiveRef = useRef(previewState.round4Active);
 
   // Re-render once right after any open round's deadline expires so controls flip cleanly without 4Hz polling.
   useEffect(() => {
@@ -222,6 +309,7 @@ export function ProjectorControl({ ctx }) {
     if (sync.updatedAt && sync.updatedAt < lastSyncAtRef.current) return;
     if (sync.updatedAt) lastSyncAtRef.current = sync.updatedAt;
     if (sync.viewOverride) setViewOverride(sync.viewOverride);
+    if ('forceShowStandings' in sync) setForceShowStandings(Boolean(sync.forceShowStandings));
     if (typeof sync.volume === 'number') {
       const pct = Math.max(0, Math.min(100, Math.round(sync.volume * 100)));
       if (pct > 0) prevVolumeRef.current = pct;
@@ -238,11 +326,19 @@ export function ProjectorControl({ ctx }) {
     if ('winnerReveal' in sync) {
       setWinnerReveal(sync.winnerReveal || null);
     }
+    if ('confettiBurstId' in sync) {
+      const nextBurst = Math.max(0, Number(sync.confettiBurstId) || 0);
+      if (nextBurst > lastBurstIdRef.current) lastBurstIdRef.current = nextBurst;
+      setConfettiBurstId(nextBurst);
+    }
     if ('redAlert' in sync) {
       setPreviewAlert(sync.redAlert?.text || null);
     }
     if ('eventStartsAt' in sync) {
       setEventStartsAt(sync.eventStartsAt ?? null);
+    }
+    if ('activeBgmTrack' in sync) {
+      setActiveBgmTrack(sync.activeBgmTrack || null);
     }
   }, []);
 
@@ -253,12 +349,15 @@ export function ProjectorControl({ ctx }) {
     return {
       ...existing,
       viewOverride,
+      forceShowStandings,
       volume: volume > 0 ? volume / 100 : (prevVolumeRef.current || 80) / 100,
       muted: volume === 0,
       missionPassed,
       winnerReveal,
+      confettiBurstId,
       redAlert: previewAlert ? (existing.redAlert || { text: previewAlert, at: currentNow, expiresAt: currentNow + 20000 }) : null,
       eventStartsAt,
+      activeBgmTrack,
       timerSync: previewState.timerRound
         ? {
             roundId: previewState.timerRound.id,
@@ -270,7 +369,7 @@ export function ProjectorControl({ ctx }) {
         : null,
       updatedAt: lastSyncAtRef.current || existing.updatedAt || currentNow
     };
-  }, [eventStartsAt, missionPassed, previewAlert, previewState.timerRound, viewOverride, volume, winnerReveal]);
+  }, [activeBgmTrack, confettiBurstId, eventStartsAt, forceShowStandings, missionPassed, previewAlert, previewState.timerRound, viewOverride, volume, winnerReveal]);
 
   const snapshotRef = useRef(buildCurrentSyncSnapshot);
   snapshotRef.current = buildCurrentSyncSnapshot;
@@ -299,13 +398,56 @@ export function ProjectorControl({ ctx }) {
         } catch { /* ignore */ }
       } else if (msg.type === 'SYNC_STATE' && msg.state) {
         applySyncSnapshot(msg.state);
+      } else if (msg.type === 'TRACK_MISSING' && msg.track) {
+        const filename = String(msg.track.src || '').split('/').pop() || `${msg.track.id}.mp3`;
+        setActiveBgmTrack(curr => (curr?.id === msg.track.id ? null : curr));
+        setMissingTracks(curr => ({ ...curr, [msg.track.id]: filename }));
+        writeProjectorSyncState({ activeBgmTrack: null }, globalThis.localStorage, serverNow());
+        window.clearTimeout(audioHintTimerRef.current);
+        setAudioHint(`Missing file: ${filename}`);
+        audioHintTimerRef.current = window.setTimeout(() => setAudioHint(''), 5000);
+      } else if (msg.type === 'AUDIO_BLOCKED' && msg.track) {
+        const matched = ALL_BGM_TRACKS.find(t => t.id === msg.track.id) || msg.track;
+        showAudioStatus('Audio blocked on /projector tab — playing locally here until /projector is clicked', 4500);
+        setActiveBgmTrack(matched);
+        localAudioRef.current?.unlock();
+        localAudioRef.current?.setVolume(volumeRef.current / 100);
+        localAudioRef.current?.playTrack?.(matched, {
+          crossfadeMs: 1500,
+          onProgress: (prog) => {
+            setTrackProgress({
+              trackId: prog.trackId || null,
+              currentTime: Number(prog.currentTime || 0),
+              duration: Number(prog.duration || 0)
+            });
+          },
+          onEnded: () => {
+            setActiveBgmTrack(curr => (curr?.id === matched.id ? null : curr));
+            setTrackProgress(curr => (curr.trackId === matched.id ? { trackId: null, currentTime: 0, duration: 0 } : curr));
+            writeProjectorSyncState({ activeBgmTrack: null }, globalThis.localStorage, serverNow());
+          }
+        });
+      } else if (msg.type === 'TRACK_PROGRESS') {
+        setTrackProgress({
+          trackId: msg.trackId || null,
+          currentTime: Number(msg.currentTime || 0),
+          duration: Number(msg.duration || 0)
+        });
       } else if (msg.type === 'PROJECTOR_STATE') {
         setProjectorState(msg.state || null);
         if (msg.state?.connected) {
-          setLocalBgm(false);
-          localAudioRef.current?.pauseBgm();
+          if (msg.state.audioUnlocked && localAudioRef.current?.getActiveTrackId?.()) {
+            localAudioRef.current.fadeOutTrack(800);
+          }
+          if (localAudioRef.current?.isBgmPlaying?.()) {
+            localAudioRef.current.pauseBgm({ fadeMs: 800 });
+          }
           if (!pushedInitial) {
             pushedInitial = true;
+            if (msg.state.activeTrackId) {
+              const matched = ALL_BGM_TRACKS.find(t => t.id === msg.state.activeTrackId);
+              if (matched) setActiveBgmTrack(matched);
+            }
             if (msg.state.viewOverride !== viewRef.current) {
               channel.postMessage({ type: 'SET_VIEW', view: viewRef.current });
             }
@@ -332,6 +474,9 @@ export function ProjectorControl({ ctx }) {
           if (msg.state?.viewOverride) {
             setViewOverride(msg.state.viewOverride);
           }
+          if (typeof msg.state?.forceShowStandings === 'boolean') {
+            setForceShowStandings(msg.state.forceShowStandings);
+          }
           if ('missionPassed' in (msg.state || {})) {
             setMissionPassed(msg.state.missionPassed || null);
           }
@@ -339,8 +484,14 @@ export function ProjectorControl({ ctx }) {
             setWinnerReveal(msg.state.winnerReveal || null);
           }
         }
+      } else if (msg.type === 'TENSION_ENDED') {
+        window.clearTimeout(cueTimerRef.current);
+        setActiveCue(curr => (curr === 'tension' ? null : curr));
       } else if (msg.type === 'PROJECTOR_CLOSED') {
         pushedInitial = false;
+        window.clearTimeout(cueTimerRef.current);
+        setActiveCue(null);
+        setTrackProgress({ trackId: null, currentTime: 0, duration: 0 });
         setProjectorState(null);
       }
     };
@@ -369,15 +520,6 @@ export function ProjectorControl({ ctx }) {
         } catch { /* ignore */ }
         localMissionAudioRef.current = null;
       }
-      if (localTestSfxRef.current) {
-        try {
-          localTestSfxRef.current.pause();
-          localTestSfxRef.current.currentTime = 0;
-          localTestSfxRef.current.removeAttribute('src');
-          localTestSfxRef.current.load?.();
-        } catch { /* ignore */ }
-        localTestSfxRef.current = null;
-      }
       localAudioRef.current?.dispose();
       localAudioRef.current = null;
     };
@@ -397,6 +539,20 @@ export function ProjectorControl({ ctx }) {
     }
     return next;
   }, []);
+
+  useEffect(() => {
+    if (initialSyncRef.current?.viewOverride && initialSyncRef.current.viewOverride !== 'auto') {
+      commitSyncPatch({ viewOverride: 'auto' }, { type: 'SET_VIEW', view: 'auto' });
+    }
+  }, [commitSyncPatch]);
+
+  useEffect(() => {
+    if (previewState.round4Active !== prevRound4ActiveRef.current) {
+      prevRound4ActiveRef.current = previewState.round4Active;
+      setForceShowStandings(false);
+      commitSyncPatch({ forceShowStandings: false });
+    }
+  }, [commitSyncPatch, previewState.round4Active]);
 
   // Broadcast live timer updates whenever Round tracker starts/pauses/resets/closes a round timer.
   const timerRoundId = previewState.timerRound?.id ?? null;
@@ -468,13 +624,55 @@ export function ProjectorControl({ ctx }) {
     }
   };
 
-  const handleViewOverride = (nextView) => {
-    setViewOverride(nextView);
-    commitSyncPatch({ viewOverride: nextView }, { type: 'SET_VIEW', view: nextView });
-  };
+  const stopLocalMissionAudio = useCallback((fadeMs = 900) => {
+    const el = localMissionAudioRef.current;
+    if (!el) return;
+    localMissionAudioRef.current = null;
+    const finalize = () => {
+      try {
+        el.pause();
+        el.currentTime = 0;
+        el.removeAttribute('src');
+        el.load?.();
+      } catch { /* ignore */ }
+    };
+    if (fadeMs <= 0 || el.paused || el.ended || typeof window === 'undefined') {
+      finalize();
+      return;
+    }
+    const startVol = Math.max(0, Math.min(1, Number(el.volume ?? 0.8)));
+    const steps = 18;
+    const stepMs = Math.max(20, Math.round(fadeMs / steps));
+    let step = 0;
+    const id = window.setInterval(() => {
+      step += 1;
+      const ratio = Math.max(0, 1 - step / steps);
+      try { el.volume = startVol * Math.pow(ratio, 2.4); } catch { /* ignore */ }
+      if (step >= steps) {
+        window.clearInterval(id);
+        finalize();
+      }
+    }, stepMs);
+  }, []);
 
-  const bgmPlaying = connected ? Boolean(projectorState?.bgmPlaying) : localBgm;
+  const handleViewOverride = useCallback((nextView) => {
+    window.clearTimeout(alertPreviewTimerRef.current);
+    setViewOverride(nextView);
+    setMissionPassed(null);
+    setWinnerReveal(null);
+    setPreviewAlert(null);
+    setActiveCue(null);
+    stopLocalMissionAudio();
+    localAudioRef.current?.stopFanfare?.();
+    localAudioRef.current?.stopSiren?.();
+    commitSyncPatch(
+      { viewOverride: nextView, missionPassed: null, winnerReveal: null, redAlert: null },
+      { type: 'SET_VIEW', view: nextView, clearOverlays: true }
+    );
+  }, [commitSyncPatch, stopLocalMissionAudio]);
+
   const redAlertActive = connected ? Boolean(projectorState?.redAlert) : Boolean(previewAlert);
+  const hasActiveStageOverlay = Boolean(missionPassed || winnerReveal || redAlertActive);
   const topWinner = useMemo(() => {
     const leader = ctx.board?.[0];
     if (leader && Number(leader.score) > 0) {
@@ -496,15 +694,6 @@ export function ProjectorControl({ ctx }) {
   }, [ctx.board]);
 
   const STAGE_AUDIO_HINT = 'Open Launch Projector to play audio on the venue display';
-
-  const stopLocalMissionAudio = useCallback(() => {
-    const el = localMissionAudioRef.current;
-    if (!el) return;
-    try {
-      el.pause();
-      el.currentTime = 0;
-    } catch { /* ignore */ }
-  }, []);
 
   const handleTriggerMissionPassed = useCallback(() => {
     if (
@@ -533,61 +722,195 @@ export function ProjectorControl({ ctx }) {
     }
   }, [commitSyncPatch, connected, stopLocalMissionAudio, topWinner, volume]);
 
-  const handleClearMissionPassed = useCallback(() => {
+  const handleReturnToStage = useCallback(() => {
     if (
       typeof window !== 'undefined' &&
-      !window.confirm('Clear active finale / Winner Reveal overlay and return the projector to the normal stage?')
+      !window.confirm('Clear active cue/overlay and return the projector to the normal stage?')
     ) {
       return;
     }
-    setMissionPassed(null);
-    setWinnerReveal(null);
-    stopLocalMissionAudio();
-    commitSyncPatch({ missionPassed: null, winnerReveal: null }, { type: 'CLEAR_STAGE_OVERLAYS' });
-  }, [commitSyncPatch, stopLocalMissionAudio]);
-
-  const handleMuteAll = useCallback(() => {
     window.clearTimeout(cueTimerRef.current);
     window.clearTimeout(alertPreviewTimerRef.current);
-    setLocalBgm(false);
+    setMissionPassed(null);
+    setWinnerReveal(null);
+    setPreviewAlert(null);
+    setActiveCue(null);
+    stopLocalMissionAudio();
+    localAudioRef.current?.stopFanfare?.();
+    localAudioRef.current?.stopSiren?.();
+    commitSyncPatch(
+      { missionPassed: null, winnerReveal: null, redAlert: null },
+      { type: 'CLEAR_STAGE_OVERLAYS' }
+    );
+  }, [commitSyncPatch, stopLocalMissionAudio]);
+
+  const handleMuteAllToggle = useCallback(() => {
+    if (volume === 0) {
+      const restored = prevVolumeRef.current || 80;
+      setVolume(restored);
+      localAudioRef.current?.setVolume(restored / 100);
+      if (localMissionAudioRef.current) {
+        localMissionAudioRef.current.volume = restored / 100;
+      }
+      commitSyncPatch(
+        { volume: restored / 100, muted: false },
+        { type: 'SET_VOLUME', volume: restored / 100 }
+      );
+      showAudioStatus(`Audio unmuted (${restored}%)`, 2500);
+      return;
+    }
+    window.clearTimeout(cueTimerRef.current);
+    window.clearTimeout(alertPreviewTimerRef.current);
+    prevVolumeRef.current = volume;
+    setVolume(0);
+    setActiveBgmTrack(null);
+    setTrackProgress({ trackId: null, currentTime: 0, duration: 0 });
     setActiveCue(null);
     setPreviewAlert(null);
-    showAudioStatus('All stage audio stopped', 2500);
-    stopLocalMissionAudio();
-    localAudioRef.current?.muteAll();
-    commitSyncPatch({ redAlert: null }, { type: 'MUTE_ALL' });
-  }, [commitSyncPatch, showAudioStatus, stopLocalMissionAudio]);
+    showAudioStatus('All audio muted', 2500);
+    stopLocalMissionAudio(600);
+    localAudioRef.current?.muteAll({ fadeMs: 600 });
+    commitSyncPatch(
+      { volume: 0, muted: true, redAlert: null, activeBgmTrack: null },
+      { type: 'MUTE_ALL', fadeMs: 600 }
+    );
+  }, [commitSyncPatch, showAudioStatus, stopLocalMissionAudio, volume]);
 
-  const handleClearRedAlert = useCallback(() => {
-    window.clearTimeout(alertPreviewTimerRef.current);
-    setPreviewAlert(null);
-    localAudioRef.current?.stopSiren?.();
-    commitSyncPatch({ redAlert: null }, { type: 'CLEAR_RED_ALERT' });
-  }, [commitSyncPatch]);
+  const handleStopBgm = useCallback(() => {
+    window.clearTimeout(cueTimerRef.current);
+    setActiveBgmTrack(null);
+    setTrackProgress({ trackId: null, currentTime: 0, duration: 0 });
+    commitSyncPatch({ activeBgmTrack: null }, { type: 'STOP_TRACK', fadeMs: 1500 });
+    localAudioRef.current?.fadeOutTrack?.(1500);
+    localAudioRef.current?.pauseBgm?.({ fadeMs: 1500 });
+    showAudioStatus('Fading out audio (1.5s)', 2000);
+  }, [commitSyncPatch, showAudioStatus]);
+
+  const handlePlayBgmTrack = useCallback((track) => {
+    if (!track) return;
+    if (activeBgmTrack?.id === track.id) {
+      handleStopBgm();
+      return;
+    }
+    if (volume === 0) {
+      showAudioStatus('Stage is muted (0%) — raise Master Volume to hear BGM.');
+    }
+    window.clearTimeout(cueTimerRef.current);
+    setActiveCue(null);
+    setActiveBgmTrack(track);
+    setTrackProgress({ trackId: track.id, currentTime: 0, duration: 0 });
+    const playOnRemoteProjector = Boolean(connected && projectorState?.audioUnlocked);
+    commitSyncPatch({ activeBgmTrack: track }, playOnRemoteProjector ? { type: 'PLAY_TRACK', track } : null);
+    if (!playOnRemoteProjector) {
+      if (connected && !projectorState?.audioUnlocked) {
+        showAudioStatus('Playing locally — click Enable Audio on /projector to route to projector tab', 4000);
+      }
+      localAudioRef.current?.unlock();
+      localAudioRef.current?.setVolume(volume / 100);
+      localAudioRef.current?.playTrack?.(track, {
+        crossfadeMs: 1500,
+        onProgress: (prog) => {
+          setTrackProgress({
+            trackId: prog.trackId || null,
+            currentTime: Number(prog.currentTime || 0),
+            duration: Number(prog.duration || 0)
+          });
+        },
+        onEnded: () => {
+          setActiveBgmTrack(curr => (curr?.id === track.id ? null : curr));
+          setTrackProgress(curr => (curr.trackId === track.id ? { trackId: null, currentTime: 0, duration: 0 } : curr));
+          commitSyncPatch({ activeBgmTrack: null });
+        },
+        onBlocked: () => {
+          setActiveBgmTrack(curr => (curr?.id === track.id ? null : curr));
+          setTrackProgress(curr => (curr.trackId === track.id ? { trackId: null, currentTime: 0, duration: 0 } : curr));
+          commitSyncPatch({ activeBgmTrack: null });
+          showAudioStatus('Browser blocked playback — click once on the page and retry', 4000);
+        },
+        onMissing: (missingTrack) => {
+          const filename = String(missingTrack.src || '').split('/').pop() || `${missingTrack.id}.mp3`;
+          setActiveBgmTrack(curr => (curr?.id === missingTrack.id ? null : curr));
+          setTrackProgress(curr => (curr.trackId === missingTrack.id ? { trackId: null, currentTime: 0, duration: 0 } : curr));
+          setMissingTracks(curr => ({ ...curr, [missingTrack.id]: filename }));
+          commitSyncPatch({ activeBgmTrack: null });
+          showAudioStatus(`Missing file: ${filename}`, 5000);
+        }
+      });
+    }
+  }, [activeBgmTrack?.id, commitSyncPatch, connected, handleStopBgm, projectorState?.audioUnlocked, showAudioStatus, volume]);
 
   const handleToggleBgm = useCallback(() => {
-    send({ type: 'TOGGLE_BGM' });
-    if (!connected) {
-      showAudioStatus(STAGE_AUDIO_HINT);
-      localAudioRef.current?.unlock();
-      localAudioRef.current?.setVolume(volume / 100);
-      const next = !localBgm;
-      setLocalBgm(next);
-      if (next) localAudioRef.current?.playBgm();
-      else localAudioRef.current?.pauseBgm();
+    if (activeBgmTrack) {
+      handleStopBgm();
+      return;
     }
-  }, [connected, localBgm, send, showAudioStatus, volume]);
+    const currentRoundDeck = ROUND_BGM_DECK.find(r => r.roundId === (controlRound?.id || 1)) || ROUND_BGM_DECK[0];
+    handlePlayBgmTrack(currentRoundDeck.intro);
+  }, [activeBgmTrack, controlRound?.id, handlePlayBgmTrack, handleStopBgm]);
 
-  const handleTension = useCallback(() => {
-    flashCue('tension', 6000);
-    send({ type: 'PLAY_TENSION' });
-    if (!connected) {
-      showAudioStatus(STAGE_AUDIO_HINT);
-      localAudioRef.current?.unlock();
-      localAudioRef.current?.setVolume(volume / 100);
-      localAudioRef.current?.playTension();
+  const activeBgmTrackRef = useRef(activeBgmTrack);
+  const handlePlayBgmTrackRef = useRef(handlePlayBgmTrack);
+  activeBgmTrackRef.current = activeBgmTrack;
+  handlePlayBgmTrackRef.current = handlePlayBgmTrack;
+
+  const liveOpenRoundId = previewState.openRound?.id ?? null;
+  const liveOpenRoundClosesAt = previewState.openRound?.closes_at ?? null;
+  useEffect(() => {
+    if (!autoTriggerLast30s || volume <= 0 || !liveOpenRoundId || !liveOpenRoundClosesAt) {
+      return undefined;
     }
-  }, [connected, flashCue, send, showAudioStatus, volume]);
+    const triggerKey = `${liveOpenRoundId}:${liveOpenRoundClosesAt}`;
+    if (autoTriggeredKeysRef.current.has(triggerKey)) return undefined;
+
+    const closesAtMs = new Date(liveOpenRoundClosesAt).getTime();
+    if (!Number.isFinite(closesAtMs)) return undefined;
+
+    const roundDeck = ROUND_BGM_DECK.find(r => r.roundId === liveOpenRoundId);
+    if (!roundDeck?.last30s) return undefined;
+
+    let timerId = null;
+    let pollId = null;
+
+    const checkAndFire = () => {
+      const remMs = closesAtMs - serverNow();
+      if (remMs <= 0 || autoTriggeredKeysRef.current.has(triggerKey)) {
+        window.clearTimeout(timerId);
+        window.clearInterval(pollId);
+        return;
+      }
+      if (remMs <= 30_250) {
+        autoTriggeredKeysRef.current.add(triggerKey);
+        window.clearTimeout(timerId);
+        window.clearInterval(pollId);
+        if (activeBgmTrackRef.current?.id !== roundDeck.last30s.id) {
+          handlePlayBgmTrackRef.current(roundDeck.last30s);
+          showAudioStatus(`Auto-triggered ${roundDeck.code} Last 30s (${roundDeck.last30s.title}) at 00:30`, 4000);
+        }
+      }
+    };
+
+    const initialRemMs = closesAtMs - serverNow();
+    if (initialRemMs <= 0) return undefined;
+    if (initialRemMs <= 35_000) {
+      checkAndFire();
+      if (!autoTriggeredKeysRef.current.has(triggerKey)) {
+        pollId = window.setInterval(checkAndFire, 250);
+      }
+    } else {
+      const waitMs = Math.min(Math.max(100, initialRemMs - 30_000), 2147483647);
+      timerId = window.setTimeout(() => {
+        checkAndFire();
+        if (!autoTriggeredKeysRef.current.has(triggerKey)) {
+          pollId = window.setInterval(checkAndFire, 250);
+        }
+      }, waitMs);
+    }
+
+    return () => {
+      window.clearTimeout(timerId);
+      window.clearInterval(pollId);
+    };
+  }, [autoTriggerLast30s, liveOpenRoundClosesAt, liveOpenRoundId, showAudioStatus, volume]);
 
   const handleFanfare = useCallback(() => {
     if (winnerReveal) {
@@ -599,6 +922,7 @@ export function ProjectorControl({ ctx }) {
       }
       setWinnerReveal(null);
       setActiveCue(null);
+      localAudioRef.current?.stopFanfare?.();
       commitSyncPatch({ winnerReveal: null }, { type: 'CLEAR_WINNER_REVEAL' });
       return;
     }
@@ -617,9 +941,10 @@ export function ProjectorControl({ ctx }) {
       members: topWinner.members || [],
       at: serverNow()
     };
+    setActiveBgmTrack(null);
     setWinnerReveal(payload);
     flashCue('fanfare', 6000);
-    commitSyncPatch({ winnerReveal: payload }, { type: 'WINNER_REVEAL', winner: payload });
+    commitSyncPatch({ winnerReveal: payload, activeBgmTrack: null }, { type: 'WINNER_REVEAL', winner: payload });
     if (!connected) {
       showAudioStatus(STAGE_AUDIO_HINT);
       localAudioRef.current?.unlock();
@@ -627,6 +952,15 @@ export function ProjectorControl({ ctx }) {
       localAudioRef.current?.playFanfare();
     }
   }, [commitSyncPatch, connected, flashCue, showAudioStatus, topWinner, volume, winnerReveal]);
+
+  const handleConfettiBurst = useCallback((event) => {
+    event?.stopPropagation?.();
+    const burstId = Math.max(Date.now(), lastBurstIdRef.current + 1);
+    lastBurstIdRef.current = burstId;
+    setConfettiBurstId(burstId);
+    commitSyncPatch({ confettiBurstId: burstId }, { type: 'TRIGGER_CONFETTI', burstId });
+    showAudioStatus('Championship confetti burst fired!', 2000);
+  }, [commitSyncPatch, showAudioStatus]);
 
   const resolveAlertText = useCallback(() => {
     if (customAlertText.trim()) return customAlertText.trim();
@@ -664,9 +998,16 @@ export function ProjectorControl({ ctx }) {
     }
   }, [commitSyncPatch, connected, resolveAlertText, showAudioStatus, volume]);
 
+  const handleClearRedAlert = useCallback(() => {
+    window.clearTimeout(alertPreviewTimerRef.current);
+    setPreviewAlert(null);
+    localAudioRef.current?.stopSiren?.();
+    commitSyncPatch({ redAlert: null }, { type: 'CLEAR_RED_ALERT' });
+  }, [commitSyncPatch]);
+
   const handleTestAudio = useCallback(() => {
     if (volume === 0) {
-      showAudioStatus('Stage output is muted (0%) — raise Master output first.');
+      showAudioStatus('Stage output is muted (0%) — raise Master Volume first.');
       return;
     }
     if (connected) {
@@ -684,50 +1025,6 @@ export function ProjectorControl({ ctx }) {
     showAudioStatus(`Local test tone played (${volume}%) — open Launch Projector to test venue speakers`);
   }, [connected, projectorState?.audioUnlocked, send, showAudioStatus, volume]);
 
-  const stopLocalTestSfx = useCallback(() => {
-    const el = localTestSfxRef.current;
-    if (!el) return;
-    try {
-      el.pause();
-      el.currentTime = 0;
-    } catch { /* ignore */ }
-    localTestSfxRef.current = null;
-  }, []);
-
-  const handleTestMissionPassedSfx = useCallback(() => {
-    send({ type: 'TEST_MISSION_PASSED_SFX' });
-    if (!connected && typeof Audio === 'function') {
-      stopLocalTestSfx();
-      try {
-        const sfx = new Audio('/sounds/gta-san-andreas-mission-complete-sound-hq.mp3');
-        sfx.currentTime = 0;
-        sfx.volume = Math.max(0, Math.min(1, volume / 100));
-        localTestSfxRef.current = sfx;
-        sfx.play()?.catch?.(() => {});
-      } catch { /* ignore */ }
-    }
-  }, [connected, send, stopLocalTestSfx, volume]);
-
-  const handleTestRedAlertSfx = useCallback(() => {
-    send({ type: 'TEST_RED_ALERT_SFX' });
-    if (!connected) {
-      localAudioRef.current?.unlock();
-      localAudioRef.current?.setVolume(volume / 100);
-      localAudioRef.current?.playSiren();
-      if (!redAlertMissingRef.current && typeof Audio === 'function') {
-        stopLocalTestSfx();
-        try {
-          const sfx = new Audio('/sounds/red-alert.mp3');
-          sfx.addEventListener('error', () => { redAlertMissingRef.current = true; }, { once: true });
-          sfx.currentTime = 0;
-          sfx.volume = Math.max(0, Math.min(1, volume / 100));
-          localTestSfxRef.current = sfx;
-          sfx.play()?.catch?.(() => { redAlertMissingRef.current = true; });
-        } catch { redAlertMissingRef.current = true; }
-      }
-    }
-  }, [connected, send, stopLocalTestSfx, volume]);
-
   useEffect(() => {
     const onKeyDown = (event) => {
       if (event.metaKey || event.ctrlKey || event.altKey) return;
@@ -742,23 +1039,33 @@ export function ProjectorControl({ ctx }) {
       if (key === 'm') {
         event.preventDefault();
         handleToggleBgm();
-      } else if (key === 't') {
-        event.preventDefault();
-        handleTension();
       } else if (key === 'w') {
         event.preventDefault();
         handleFanfare();
+      } else if (key === 'c') {
+        event.preventDefault();
+        handleConfettiBurst();
       } else if (key === 'r') {
         event.preventDefault();
         handleRedAlert();
       } else if (key === 'x') {
         event.preventDefault();
-        handleMuteAll();
+        handleMuteAllToggle();
       }
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [handleFanfare, handleMuteAll, handleRedAlert, handleTension, handleToggleBgm]);
+  }, [handleConfettiBurst, handleFanfare, handleMuteAllToggle, handleRedAlert, handleToggleBgm]);
+
+  const onAirModeLabel = missionPassed
+    ? 'Mission Passed'
+    : winnerReveal
+      ? 'Winner Reveal'
+      : redAlertActive
+        ? 'Red Alert'
+        : viewOverride === 'auto'
+          ? `Auto (${previewState.activeView})`
+          : `Pinned (${previewState.activeView})`;
 
   const roundChoices = d.rounds.length ? d.rounds : ROUNDS;
   const parsedMinutes = Math.max(1, Math.min(120, Math.round(Number(minutesInput) || controlRound?.duration_minutes || 15)));
@@ -797,50 +1104,66 @@ export function ProjectorControl({ ctx }) {
         </div>
       </header>
 
-      <section className="pc-card pc-onair" aria-label="On air status and mode">
+      <section className="pc-card pc-onair" aria-label="On air status">
         <div className="pc-onair-bar">
           <div className="pc-onair-left">
             <span className="pc-status-strip">
               <span className={`pc-dot ${connected ? 'is-live' : ''}`} aria-hidden="true" />
               <span>
-                On air · {viewOverride === 'auto' ? `Auto (${previewState.activeView})` : `Pinned (${previewState.activeView})`}
-                {previewState.hideStandings ? ' · Standings hidden' : ''}
+                On air · {onAirModeLabel}
+                {previewState.hideStandings && !hasActiveStageOverlay ? ' · Standings hidden' : ''}
               </span>
             </span>
-            {isHost && (
-              <button
-                type="button"
-                className="pc-btn-ghost"
-                disabled={saving}
-                onClick={() =>
-                  act(
-                    () => api.updateSettings({ leaderboard_visible: !d.settings.leaderboard_visible }),
-                    d.settings.leaderboard_visible ? 'Leaderboard hidden from stage and students.' : 'Leaderboard is now visible.'
-                  )
-                }
-              >
-                {d.settings.leaderboard_visible ? <EyeSlash size={15} weight="duotone" /> : <Eye size={15} weight="duotone" />}
-                <span>{d.settings.leaderboard_visible ? 'Hide standings' : 'Show standings'}</span>
-              </button>
-            )}
           </div>
 
-          <LimelightNav
-            items={VIEW_MODES}
-            activeId={viewOverride}
-            onChange={handleViewOverride}
-            ariaLabel="Projector view override"
-          />
+          {isHost && (
+            <button
+              type="button"
+              className="pc-btn-ghost"
+              disabled={saving}
+              onClick={async () => {
+                const currentlyHidden = previewState.hideStandings;
+                if (currentlyHidden) {
+                  setForceShowStandings(true);
+                  commitSyncPatch({ forceShowStandings: true });
+                  if (!d.settings.leaderboard_visible) {
+                    await act(
+                      () => api.updateSettings({ leaderboard_visible: true }),
+                      previewState.round4Active
+                        ? 'Standings manually shown on stage for Round 4.'
+                        : 'Leaderboard is now visible.'
+                    );
+                  }
+                } else {
+                  setForceShowStandings(false);
+                  commitSyncPatch({ forceShowStandings: false });
+                  if (!previewState.round4Active && d.settings.leaderboard_visible) {
+                    await act(
+                      () => api.updateSettings({ leaderboard_visible: false }),
+                      'Leaderboard hidden from stage and students.'
+                    );
+                  }
+                }
+              }}
+            >
+              {previewState.hideStandings ? <Eye size={15} weight="duotone" /> : <EyeSlash size={15} weight="duotone" />}
+              <span>{previewState.hideStandings ? 'Show standings' : 'Hide standings'}</span>
+            </button>
+          )}
         </div>
-        {viewOverride === 'leaderboard' && previewState.hideStandings && (
-          <p className="hint" style={{ marginTop: 10 }}>
-            {previewState.round4Active
-              ? 'Round 4 is active — standings stay locked on stage until Round 4 closes.'
-              : 'Standings are currently hidden — stage shows Suspense until you click Show standings.'}
-          </p>
-        )}
+      </section>
 
-        <div className="pc-countdown-row" aria-label="Event Start Countdown">
+      <div className="pc-sticky-mode-pill">
+        <LimelightNav
+          items={VIEW_MODES}
+          activeId={viewOverride}
+          onChange={handleViewOverride}
+          ariaLabel="Projector view override"
+        />
+      </div>
+
+      <section className="pc-card pc-countdown-card" aria-label="Event Start Countdown">
+        <div className="pc-countdown-row">
           <div className="pc-countdown-meta">
             <ClockCountdown size={16} weight="duotone" aria-hidden="true" />
             <span className="pc-countdown-label">Event Start Countdown</span>
@@ -917,6 +1240,13 @@ export function ProjectorControl({ ctx }) {
             </button>
           </form>
         </div>
+        {viewOverride === 'leaderboard' && previewState.hideStandings && (
+          <p className="hint" style={{ marginTop: 10 }}>
+            {previewState.round4Active
+              ? 'Round 4 is active — standings are hidden until Round 4 closes or you click Show standings.'
+              : 'Standings are currently hidden — stage shows Suspense until you click Show standings.'}
+          </p>
+        )}
       </section>
 
       <section className="pc-card pc-round-sync" aria-label="Round and timer sync">
@@ -1016,173 +1346,13 @@ export function ProjectorControl({ ctx }) {
       </section>
 
       <div className="pc-console-grid">
-        <section className="pc-card pc-audio" aria-label="Audio controls">
+        <section className="pc-card pc-audio" aria-label="Audio and stage cues">
+          {/* Part 1: Top Bar (Master Controls) */}
           <div className="pc-section-head">
-            <h2>Audio</h2>
-            <div className="pc-section-actions">
-              <button
-                type="button"
-                className={`pc-btn-ghost ${volume === 0 ? 'is-muted' : ''}`}
-                onClick={handleQuickMuteToggle}
-              >
-                {volume === 0 ? <SpeakerSlash size={15} weight="duotone" /> : <SpeakerHigh size={15} weight="duotone" />}
-                <span>{volume === 0 ? 'Unmute Stage' : 'Mute Stage'}</span>
-              </button>
-              <button type="button" className="pc-btn-ghost" onClick={handleTestAudio}>
-                <Waveform size={15} weight="duotone" />
-                <span>Test Audio</span>
-              </button>
-              <button
-                type="button"
-                className="pc-btn-danger-ghost"
-                onClick={handleMuteAll}
-              >
-                <SpeakerSlash size={15} weight="duotone" />
-                <span>Mute All</span>
-              </button>
-            </div>
-          </div>
-
-          <div className="pc-sfx-row" aria-label="Sound effect tests">
-            <button type="button" className="pc-btn-ghost" onClick={handleTestMissionPassedSfx}>
-              <Crown size={15} weight="duotone" />
-              <span>Test Mission Passed SFX</span>
-            </button>
-            <button type="button" className="pc-btn-ghost" onClick={handleTestRedAlertSfx}>
-              <Siren size={15} weight="duotone" />
-              <span>Test Red Alert SFX</span>
-            </button>
-          </div>
-
-          {audioHint && (
-            <div className="pc-audio-hint" role="status">
-              <span>{audioHint}</span>
-            </div>
-          )}
-
-          <div className="pc-audio-grid">
-            <button
-              type="button"
-              className={`pc-tile ${bgmPlaying ? 'is-playing' : ''}`}
-              onClick={handleToggleBgm}
-            >
-              <span className="pc-tile-left">
-                {bgmPlaying ? <PauseCircle size={20} weight="duotone" /> : <MusicNotes size={20} weight="duotone" />}
-                <span className="pc-tile-text">
-                  <b>{bgmPlaying ? 'Pause BGM' : 'BGM'}</b>
-                  <small>{bgmPlaying ? 'Playing loop' : 'Background music'}</small>
-                </span>
-              </span>
-              <span className="pc-tile-right">
-                {bgmPlaying && <EqualizerBars />}
-                <kbd className="pc-keycap">M</kbd>
-              </span>
-            </button>
-
-            <button
-              type="button"
-              className={`pc-tile ${activeCue === 'tension' ? 'is-playing' : ''}`}
-              onClick={handleTension}
-            >
-              <span className="pc-tile-left">
-                <Heartbeat size={20} weight="duotone" />
-                <span className="pc-tile-text">
-                  <b>Tension</b>
-                  <small>2-min countdown</small>
-                </span>
-              </span>
-              <span className="pc-tile-right">
-                {activeCue === 'tension' && <EqualizerBars />}
-                <kbd className="pc-keycap">T</kbd>
-              </span>
-            </button>
-
-            <button
-              type="button"
-              className={`pc-tile ${winnerReveal || activeCue === 'fanfare' ? 'is-playing' : ''}`}
-              onClick={handleFanfare}
-            >
-              <span className="pc-tile-left">
-                <Trophy size={20} weight="duotone" />
-                <span className="pc-tile-text">
-                  <b>Fanfare</b>
-                  <small>{winnerReveal ? 'Winner live — click to return' : 'Winner reveal + confetti'}</small>
-                </span>
-              </span>
-              <span className="pc-tile-right">
-                {(winnerReveal || activeCue === 'fanfare') && <EqualizerBars />}
-                <kbd className="pc-keycap">W</kbd>
-              </span>
-            </button>
-          </div>
-
-          <div className="pc-danger-row">
-            <button
-              type="button"
-              className="pc-tile pc-tile-danger"
-              onClick={handleRedAlert}
-            >
-              <span className="pc-tile-left">
-                <Siren size={20} weight="duotone" />
-                <span className="pc-tile-text">
-                  <b>Red Alert</b>
-                  <small>Siren + pulsing border</small>
-                </span>
-              </span>
-              <span className="pc-tile-right">
-                <kbd className="pc-keycap pc-keycap-danger">R</kbd>
-              </span>
-            </button>
-          </div>
-
-          <div className="pc-alert-row">
-            <input
-              aria-label="Custom Red Alert announcement"
-              maxLength={300}
-              value={customAlertText}
-              onChange={e => setCustomAlertText(e.target.value)}
-              placeholder="Optional stage Red Alert text (defaults to Round 4 twist)…"
-            />
-            {redAlertActive && (
-              <button type="button" className="pc-btn-ghost" onClick={handleClearRedAlert}>
-                <X size={15} weight="duotone" />
-                <span>Clear Alert</span>
-              </button>
-            )}
-          </div>
-
-          <div className="pc-finale-row" aria-label="Event finale mode">
-            <button
-              type="button"
-              className={`pc-tile pc-tile-finale ${missionPassed ? 'is-playing' : ''}`}
-              onClick={missionPassed ? handleClearMissionPassed : handleTriggerMissionPassed}
-            >
-              <span className="pc-tile-left">
-                <Crown size={20} weight="duotone" />
-                <span className="pc-tile-text">
-                  <b>Mission Passed (Finale)</b>
-                  <small>
-                    {missionPassed
-                      ? 'Active on stage — click to return to normal stage'
-                      : 'mission passed! · Respect + 99'}
-                  </small>
-                </span>
-              </span>
-              {missionPassed && (
-                <span className="pc-tile-right">
-                  <EqualizerBars />
-                </span>
-              )}
-            </button>
-
-            <button
-              type="button"
-              className={`pc-btn-finale-clear ${missionPassed || winnerReveal ? 'is-active' : ''}`}
-              onClick={handleClearMissionPassed}
-              disabled={!missionPassed && !winnerReveal}
-            >
-              <ArrowCounterClockwise size={15} weight="duotone" />
-              <span>Clear / Return to Stage</span>
+            <h2>Audio &amp; Stage Cues</h2>
+            <button type="button" className="pc-test-link" onClick={handleTestAudio}>
+              <Waveform size={14} weight="duotone" />
+              <span>Test Audio</span>
             </button>
           </div>
 
@@ -1197,7 +1367,7 @@ export function ProjectorControl({ ctx }) {
               {volume === 0 ? <SpeakerSlash size={17} weight="duotone" /> : <SpeakerHigh size={17} weight="duotone" />}
             </button>
             <label htmlFor="projector-volume" className="pc-master-label">
-              Master output
+              Master Volume
             </label>
             <input
               id="projector-volume"
@@ -1210,6 +1380,246 @@ export function ProjectorControl({ ctx }) {
               onChange={(e) => handleVolumeChange(e.target.value)}
             />
             <span className="pc-master-pct">{volume}%</span>
+            <button
+              type="button"
+              className={`pc-btn-danger-ghost ${volume === 0 ? 'is-muted' : ''}`}
+              onClick={handleMuteAllToggle}
+              aria-pressed={volume === 0}
+            >
+              {volume === 0 ? <SpeakerHigh size={15} weight="duotone" /> : <SpeakerSlash size={15} weight="duotone" />}
+              <span>{volume === 0 ? 'Unmute' : 'Mute All'}</span>
+            </button>
+          </div>
+
+          {audioHint && (
+            <div className="pc-audio-hint" role="status">
+              <span>{audioHint}</span>
+            </div>
+          )}
+
+          {/* Part 2: Stage Cues (Clean 3-Column Grid + Red Alert Input + Return to Stage) */}
+          <div className="pc-subsection" aria-label="Stage cues">
+            <div className="pc-subsection-head">
+              <span className="rubric-label">Stage Cues</span>
+              <button
+                type="button"
+                className={`pc-btn-return ${hasActiveStageOverlay ? 'is-active' : ''}`}
+                onClick={handleReturnToStage}
+                disabled={!hasActiveStageOverlay}
+              >
+                <ArrowCounterClockwise size={14} weight="duotone" />
+                <span>Return to Stage</span>
+              </button>
+            </div>
+
+            <div className="pc-cues-grid pc-cues-grid-3">
+              <button
+                type="button"
+                className={`pc-tile pc-tile-danger ${redAlertActive ? 'is-playing' : ''}`}
+                onClick={handleRedAlert}
+              >
+                <span className="pc-tile-left">
+                  <Siren size={20} weight="duotone" />
+                  <span className="pc-tile-text">
+                    <b>Red Alert</b>
+                    <small>Siren + pulsing border</small>
+                  </span>
+                </span>
+                <span className="pc-tile-right">
+                  <kbd className="pc-keycap pc-keycap-danger">R</kbd>
+                </span>
+              </button>
+
+              <div className={`pc-tile pc-tile-winner ${winnerReveal || activeCue === 'fanfare' ? 'is-playing' : ''}`}>
+                <button
+                  type="button"
+                  className="pc-tile-cover-btn"
+                  onClick={handleFanfare}
+                  aria-label="Toggle Winner Reveal on projector stage (W)"
+                />
+                <div className="pc-tile-winner-head">
+                  <span className="pc-tile-left">
+                    <Trophy size={20} weight="duotone" />
+                    <span className="pc-tile-text">
+                      <b>Winner Reveal</b>
+                      <small>{winnerReveal ? 'Live on stage — click to clear' : 'Champions + fanfare'}</small>
+                    </span>
+                  </span>
+                  <div className="pc-tile-winner-actions">
+                    {(winnerReveal || activeCue === 'fanfare') && <EqualizerBars />}
+                    <button
+                      type="button"
+                      className="pc-confetti-btn"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        handleConfettiBurst(e);
+                      }}
+                      title="Fire championship confetti burst (C)"
+                      aria-label="Fire confetti burst (C)"
+                    >
+                      <span aria-hidden="true">🎉</span>
+                      <span>Confetti</span>
+                    </button>
+                    <kbd className="pc-keycap" title="Toggle Winner Reveal (W)">W</kbd>
+                  </div>
+                </div>
+              </div>
+
+              <button
+                type="button"
+                className={`pc-tile pc-tile-finale ${missionPassed ? 'is-playing' : ''}`}
+                onClick={missionPassed ? handleReturnToStage : handleTriggerMissionPassed}
+              >
+                <span className="pc-tile-left">
+                  <Crown size={20} weight="duotone" />
+                  <span className="pc-tile-text">
+                    <b>Mission Passed</b>
+                    <small>{missionPassed ? 'Active — click to clear' : 'Finale "Respect +" cue'}</small>
+                  </span>
+                </span>
+                {missionPassed && (
+                  <span className="pc-tile-right">
+                    <EqualizerBars />
+                  </span>
+                )}
+              </button>
+            </div>
+
+            <div className="pc-alert-row">
+              <input
+                aria-label="Custom Red Alert announcement"
+                maxLength={300}
+                value={customAlertText}
+                onChange={e => setCustomAlertText(e.target.value)}
+                placeholder="Optional Red Alert message (defaults to Round 4 twist)…"
+              />
+              {redAlertActive && (
+                <button type="button" className="pc-btn-ghost" onClick={handleClearRedAlert}>
+                  <X size={15} weight="duotone" />
+                  <span>Clear Alert</span>
+                </button>
+              )}
+            </div>
+          </div>
+
+          {/* Part 3: 4-Round Stage BGM Deck */}
+          <div className="pc-subsection pc-bgm-deck" aria-label="Event BGM Deck">
+            <div className="pc-subsection-head">
+              <div className="pc-bgm-title-wrap">
+                <span className="rubric-label">Event BGM Deck</span>
+                {activeBgmTrack ? (
+                  <span className="pc-bgm-nowplaying" role="status">
+                    <EqualizerBars />
+                    <span>{activeBgmTrack.title}</span>
+                    {trackProgress.trackId === activeBgmTrack.id && trackProgress.duration > 0 && (
+                      <span className="pc-bgm-clock">
+                        {formatSeconds(trackProgress.currentTime)} / {formatSeconds(trackProgress.duration)}
+                      </span>
+                    )}
+                  </span>
+                ) : (
+                  <span className="pc-bgm-idle">Idle</span>
+                )}
+              </div>
+
+              <div className="pc-bgm-header-actions">
+                <button
+                  type="button"
+                  role="switch"
+                  aria-checked={autoTriggerLast30s}
+                  className={`pc-autotrig-toggle ${autoTriggerLast30s ? 'is-on' : ''}`}
+                  onClick={() => setAutoTriggerLast30s(v => !v)}
+                  title="Automatically trigger the running round's LAST 30S track when its timer reaches 00:30"
+                >
+                  <Lightning size={13} weight="fill" />
+                  <span>Auto-trigger Last 30s at 00:30</span>
+                  <span className="pc-autotrig-pill">{autoTriggerLast30s ? 'ON' : 'OFF'}</span>
+                </button>
+
+                <button
+                  type="button"
+                  className="pc-btn-ghost"
+                  onClick={handleStopBgm}
+                  disabled={!activeBgmTrack}
+                >
+                  <PauseCircle size={15} weight="duotone" />
+                  <span>Stop / Fade Out</span>
+                </button>
+              </div>
+            </div>
+
+            <div className="pc-bgm-deck-list">
+              {ROUND_BGM_DECK.map((roundDeck) => {
+                const isPlayingInRound = activeBgmTrack?.id === roundDeck.intro.id || activeBgmTrack?.id === roundDeck.last30s.id;
+                const isRoundActive = liveOpenRoundId === roundDeck.roundId || (!liveOpenRoundId && controlRound?.id === roundDeck.roundId) || isPlayingInRound;
+                const pads = [
+                  { badge: 'INTRO', track: roundDeck.intro },
+                  { badge: 'LAST 30S', track: roundDeck.last30s }
+                ];
+                return (
+                  <div
+                    key={roundDeck.roundId}
+                    className={`pc-bgm-round-card ${isRoundActive ? 'is-active' : ''}`}
+                  >
+                    <div className="pc-bgm-round-head">
+                      <span className="pc-bgm-round-name">{roundDeck.label}</span>
+                      {isRoundActive && (
+                        <span className="pc-bgm-round-badge">ACTIVE</span>
+                      )}
+                    </div>
+
+                    <div className="pc-bgm-pads">
+                      {pads.map(({ badge, track }) => {
+                        const isPlaying = activeBgmTrack?.id === track.id;
+                        const missingFilename = missingTracks[track.id];
+                        const hasProgress = isPlaying && trackProgress.trackId === track.id && trackProgress.duration > 0;
+                        const progressPct = hasProgress
+                          ? Math.min(100, Math.max(0, (trackProgress.currentTime / trackProgress.duration) * 100))
+                          : 0;
+                        const isLast30 = track.slot === 'last30';
+                        return (
+                          <button
+                            key={track.id}
+                            type="button"
+                            className={`pc-bgm-pad ${isLast30 ? 'is-last30' : 'is-intro'} ${isPlaying ? 'is-playing' : ''} ${missingFilename ? 'is-missing' : ''}`}
+                            onClick={() => handlePlayBgmTrack(track)}
+                          >
+                            <span className="pc-bgm-pad-top">
+                              <span className={`pc-bgm-pad-badge ${isLast30 ? 'is-last30' : 'is-intro'}`}>
+                                {badge}
+                              </span>
+                              <span className="pc-bgm-pad-status">
+                                {missingFilename
+                                  ? 'MISSING'
+                                  : hasProgress
+                                    ? `${formatSeconds(trackProgress.currentTime)} / ${formatSeconds(trackProgress.duration)}`
+                                    : isPlaying
+                                      ? 'PLAYING'
+                                      : isLast30 && liveOpenRoundId === roundDeck.roundId && autoTriggerLast30s
+                                        ? 'AUTO 00:30'
+                                        : null}
+                              </span>
+                            </span>
+                            <span className="pc-bgm-pad-title">
+                              {isPlaying ? <EqualizerBars /> : <Play size={12} weight="fill" />}
+                              <span>{missingFilename ? `Missing file: ${missingFilename}` : track.title}</span>
+                            </span>
+                            {isPlaying && (
+                              <span className="pc-bgm-pad-bar" aria-hidden="true">
+                                <span
+                                  className="pc-bgm-pad-bar-fill"
+                                  style={{ width: `${Math.max(4, progressPct)}%` }}
+                                />
+                              </span>
+                            )}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
           </div>
         </section>
 
@@ -1218,10 +1628,13 @@ export function ProjectorControl({ ctx }) {
             ctx={ctx}
             previewMode
             previewViewOverride={viewOverride}
+            previewForceShowStandings={forceShowStandings}
             previewRedAlert={previewAlert}
             previewCue={activeCue}
             previewMissionPassed={missionPassed}
             previewWinnerReveal={winnerReveal}
+            previewConfettiBurstId={confettiBurstId}
+            previewEventStartsAt={eventStartsAt}
           />
         </div>
       </div>

@@ -75,6 +75,18 @@ test('projector auto-hides standings when Round 4 is active or leaderboard_visib
   assert.equal(hiddenByRound4.round4Active, true);
   assert.equal(hiddenByRound4.hideStandings, true);
   assert.equal(hiddenByRound4.activeView, 'suspense');
+
+  const forcedOpenInRound4 = resolveProjectorState({
+    rounds: baseRounds({ 4: { status: 'open', closes_at: new Date(now + 120000).toISOString() } }),
+    submissions: [],
+    settings: { leaderboard_visible: true },
+    viewOverride: 'leaderboard',
+    forceShowStandings: true,
+    now
+  });
+  assert.equal(forcedOpenInRound4.round4Active, true);
+  assert.equal(forcedOpenInRound4.hideStandings, false);
+  assert.equal(forcedOpenInRound4.activeView, 'leaderboard');
 });
 
 test('createProjectorAudio handles missing Audio / AudioContext gracefully in headless env', () => {
@@ -83,14 +95,174 @@ test('createProjectorAudio handles missing Audio / AudioContext gracefully in he
   audio.setVolume(0.5);
   assert.equal(audio.getVolume(), 0.5);
   assert.equal(audio.toggleBgm(), false);
-  audio.playTension();
+  audio.playTension({ onEnded: () => {} });
+  audio.fadeOutTension(50);
+  audio.stopTension();
   audio.playSiren();
   audio.playFanfare();
   audio.playWarningChime();
   audio.playTestBeep();
   audio.stopSiren();
+  audio.stopFanfare();
+  let missingReported = null;
+  audio.playTrack(
+    { id: 'r1-intro', title: 'Stay', src: '/audio/r1-intro-stay.mp3' },
+    { onMissing: (track) => { missingReported = track.id; } }
+  );
+  assert.equal(missingReported, 'r1-intro');
+  assert.equal(audio.getActiveTrackId(), null);
+  audio.fadeOutTrack(50);
   audio.muteAll();
   audio.dispose();
+});
+
+test('createProjectorAudio plays non-looping round tracks with progress, crossfade, and reset on end', () => {
+  const created = [];
+  const PrevAudio = globalThis.Audio;
+  class MockAudio {
+    constructor(src) {
+      this.src = src;
+      this.loop = true;
+      this.volume = 1;
+      this.currentTime = 0;
+      this.duration = 30;
+      this.paused = true;
+      this.ended = false;
+      this.listeners = new Map();
+      created.push(this);
+    }
+    addEventListener(type, fn) {
+      const list = this.listeners.get(type) || [];
+      list.push(fn);
+      this.listeners.set(type, list);
+    }
+    removeEventListener(type, fn) {
+      const list = this.listeners.get(type) || [];
+      this.listeners.set(type, list.filter(item => item !== fn));
+    }
+    dispatch(type) {
+      for (const fn of this.listeners.get(type) || []) fn();
+    }
+    play() {
+      if (this.failWith) return Promise.reject(this.failWith);
+      this.paused = false;
+      return Promise.resolve();
+    }
+    pause() {
+      this.paused = true;
+    }
+    removeAttribute() {}
+    load() {}
+  }
+  globalThis.Audio = MockAudio;
+  try {
+    const audio = createProjectorAudio();
+    const track = { id: 'r1-intro', slot: 'intro', title: 'The Less I Know The Better', src: '/audio/r1-intro.mp3', loop: false };
+    audio.preloadTracks([track]);
+    assert.equal(created.length, 1);
+
+    audio.setVolume(0.65);
+    let endedCount = 0;
+    let lastProgress = null;
+    audio.playTrack(track, {
+      onProgress: (prog) => { lastProgress = prog; },
+      onEnded: () => { endedCount += 1; }
+    });
+    assert.equal(created.length, 1, 'reuses preloaded cached Audio element without creating a new one');
+    assert.equal(created[0].src, '/audio/r1-intro.mp3');
+    assert.equal(created[0].loop, false);
+    assert.equal(created[0].volume, 0.65);
+    assert.equal(audio.getActiveTrackId(), 'r1-intro');
+
+    created[0].currentTime = 12;
+    created[0].dispatch('timeupdate');
+    assert.deepEqual(lastProgress, { trackId: 'r1-intro', currentTime: 12, duration: 30 });
+
+    created[0].ended = true;
+    created[0].paused = true;
+    created[0].dispatch('ended');
+    assert.equal(endedCount, 1);
+    assert.equal(audio.getActiveTrackId(), null);
+
+    created[0].ended = false;
+    audio.playTrack(track);
+    assert.equal(audio.getActiveTrackId(), 'r1-intro');
+    audio.fadeOutTrack(50);
+    assert.equal(audio.getActiveTrackId(), null, 'clears active track id immediately when Stop/Fade starts');
+
+    audio.dispose();
+  } finally {
+    globalThis.Audio = PrevAudio;
+  }
+});
+
+test('createProjectorAudio fades out smoothly on muteAll, pauseBgm, and track tail without hard stops', async () => {
+  const created = [];
+  const PrevAudio = globalThis.Audio;
+  class MockFadeAudio {
+    constructor(src) {
+      this.src = src;
+      this.loop = true;
+      this.volume = 1;
+      this.currentTime = 0;
+      this.duration = 30;
+      this.paused = true;
+      this.ended = false;
+      this.listeners = new Map();
+      created.push(this);
+    }
+    addEventListener(type, fn) {
+      const list = this.listeners.get(type) || [];
+      list.push(fn);
+      this.listeners.set(type, list);
+    }
+    removeEventListener(type, fn) {
+      const list = this.listeners.get(type) || [];
+      this.listeners.set(type, list.filter(item => item !== fn));
+    }
+    dispatch(type) {
+      for (const fn of this.listeners.get(type) || []) fn();
+    }
+    play() {
+      this.paused = false;
+      return Promise.resolve();
+    }
+    pause() {
+      this.paused = true;
+    }
+    removeAttribute() {}
+    load() {}
+  }
+  globalThis.Audio = MockFadeAudio;
+  try {
+    const audio = createProjectorAudio();
+    const track = { id: 'r1-intro', slot: 'intro', title: 'The Less I Know The Better', src: '/audio/r1-intro.mp3', loop: false };
+    audio.setVolume(0.8);
+    audio.playTrack(track);
+    const el = created[0];
+    assert.equal(el.paused, false);
+    assert.equal(el.volume, 0.8);
+
+    // Near natural end (last 2.5s), timeupdate smoothly tapers volume toward 0.
+    el.currentTime = 28.75;
+    el.dispatch('timeupdate');
+    assert.ok(el.volume < 0.8 && el.volume > 0, `expected smooth tail fade volume, got ${el.volume}`);
+
+    // muteAll fades smoothly over time rather than hard-pausing synchronously.
+    el.currentTime = 5;
+    el.volume = 0.8;
+    audio.muteAll({ fadeMs: 120 });
+    assert.equal(audio.getActiveTrackId(), null);
+    assert.equal(el.paused, false, 'audio stays unpaused while fading down');
+
+    await new Promise(resolve => setTimeout(resolve, 650));
+    assert.equal(el.paused, true, 'audio pauses once fade completes');
+    assert.equal(el.currentTime, 0);
+
+    audio.dispose();
+  } finally {
+    globalThis.Audio = PrevAudio;
+  }
 });
 
 test('resolveProjectorState computes accurate timerStatus and timerMsRemaining for upcoming, open, and expired rounds', () => {
@@ -179,6 +351,7 @@ test('projector sync snapshot persists to storage and expires stale red alerts',
       redAlert: { text: 'Twist!', at: t0, expiresAt: t0 + 5000 },
       missionPassed: { mode: 'mission-passed', teamName: 'Alpha', score: 320, hasScore: true },
       winnerReveal: { teamName: 'Alpha', score: 124, hasScore: true, members: ['Asha', 'Bilal'] },
+      confettiBurstId: t0 + 500,
       eventStartsAt: t0 + 600000
     },
     mockStorage,
@@ -192,6 +365,7 @@ test('projector sync snapshot persists to storage and expires stale red alerts',
   assert.equal(hydrated.redAlert?.text, 'Twist!');
   assert.equal(hydrated.missionPassed?.teamName, 'Alpha');
   assert.equal(hydrated.winnerReveal?.score, 124);
+  assert.equal(hydrated.confettiBurstId, t0 + 500);
   assert.equal(hydrated.eventStartsAt, t0 + 600000);
 
   const expired = readProjectorSyncState(mockStorage, t0 + 6000);

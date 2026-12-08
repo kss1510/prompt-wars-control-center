@@ -661,6 +661,12 @@ function AuthScreen({ api, demoPreview = false, onBackToDemo }) {
     } catch (err) { setError(err.message); } finally { setSaving(false); }
   }
   const signup = mode === 'signup';
+  const submitLabel = saving
+    ? (signup ? 'Creating account...' : 'Please wait…')
+    : signup
+      ? (kind === 'team' ? 'Create account & register team' : 'Create account')
+      : 'Sign in';
+  const pillWidth = signup ? (kind === 'team' ? 340 : 220) : undefined;
   return <div className="center-screen auth-bg"><div className="auth-card">
     {demoPreview && onBackToDemo && (
       <div className="demo-preview-back">
@@ -679,28 +685,23 @@ function AuthScreen({ api, demoPreview = false, onBackToDemo }) {
         <label className="field"><span>Team name</span><input required maxLength="60" value={teamName} onChange={e => setTeamName(e.target.value)} placeholder="e.g. Prompt Pioneers" /></label>
         <RosterEditor rows={rows} onChange={setRows} firstLabel="You (team representative)" firstName={fullName} hint={`Team size: ${names.length} including you (needs ${min}–${max}). Teammates don’t need accounts.`} />
       </>}
-      {!signup ? (
-        <div className="auth-venom-wrap">
-          <Suspense fallback={<button type="submit" disabled={saving} className="button primary full">{saving ? 'Please wait…' : 'Sign in'}</button>}>
-            <VenomButton
-              autoplay
-              type="submit"
-              disabled={saving}
-              label={saving ? 'Please wait…' : 'Sign in'}
-              cursor="native"
-              height={146}
-              strands={5}
-              sense={150}
-              reach={68}
-              release={108}
-            />
-          </Suspense>
-        </div>
-      ) : (
-        <button disabled={saving} className="button primary full">
-          {saving ? 'Please wait…' : kind === 'team' ? 'Create account & register team' : 'Create account'}
-        </button>
-      )}
+      <div className="auth-venom-wrap">
+        <Suspense fallback={<button type="submit" disabled={saving} className="button primary full">{submitLabel}</button>}>
+          <VenomButton
+            autoplay
+            type="submit"
+            disabled={saving}
+            label={submitLabel}
+            pillWidth={pillWidth}
+            cursor="native"
+            height={146}
+            strands={5}
+            sense={150}
+            reach={68}
+            release={108}
+          />
+        </Suspense>
+      </div>
     </form>
     <p className="auth-switch">{signup ? 'Already registered?' : 'New to Prompt Wars?'} <button onClick={() => { setMode(signup ? 'signin' : 'signup'); setError(''); setNotice(''); }}>{signup ? 'Sign in' : 'Create account'}</button></p>
     <p className="security-note"><ShieldCheck size={14} weight="duotone" /> Judge and host access is given by the event host, never chosen at sign-up.</p></div></div>;

@@ -52,11 +52,11 @@ export function missingTeamsForRound(teams = [], submissions = [], roundId) {
  * Resolves what /projector should show based on live rounds, submissions, settings, and override.
  * Standings are always auto-hidden when Round 4 is active OR leaderboard_visible is false.
  */
-export function resolveProjectorState({ rounds = [], submissions = [], settings = {}, viewOverride = 'auto', now = Date.now() }) {
+export function resolveProjectorState({ rounds = [], submissions = [], settings = {}, viewOverride = 'auto', forceShowStandings = false, now = Date.now() }) {
   const openRound = rounds.find(r => isRoundAccepting(r, now)) || null;
   const round4 = rounds.find(r => r.id === 4) || null;
   const round4Active = isRoundAccepting(round4, now) || round4?.status === 'open';
-  const hideStandings = Boolean(round4Active || !settings?.leaderboard_visible);
+  const hideStandings = forceShowStandings ? false : Boolean(round4Active || !settings?.leaderboard_visible);
 
   const startedRounds = rounds.filter(r => r.status !== 'upcoming');
   const latestStarted = startedRounds[startedRounds.length - 1] || null;

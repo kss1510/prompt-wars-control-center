@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { motion, useReducedMotion } from "framer-motion";
 import { cn } from "@/lib/utils";
 
@@ -215,6 +215,8 @@ export type VenomButtonProps = {
    * Off by default: the button only reacts to the visitor's own cursor or finger.
    */
   autoplay?: boolean;
+  /** Optional explicit width (in px) for the glossy black pill; otherwise auto-measured from label. */
+  pillWidth?: number;
   type?: "button" | "submit" | "reset";
   disabled?: boolean;
   className?: string;
@@ -231,6 +233,7 @@ export function VenomButton({
   cursor = "glove",
   height = 420,
   autoplay,
+  pillWidth,
   type = "button",
   disabled = false,
   className,
@@ -243,6 +246,23 @@ export function VenomButton({
   const handRef = useRef<HTMLCanvasElement>(null);
   const [fallback, setFallback] = useState(false);
   const reduced = !!useReducedMotion();
+
+  const resolvedPillWidth = useMemo(() => {
+    if (typeof pillWidth === "number" && Number.isFinite(pillWidth) && pillWidth > 0) {
+      return Math.round(pillWidth);
+    }
+    if (typeof document !== "undefined") {
+      try {
+        const c = document.createElement("canvas");
+        const cx = c.getContext("2d");
+        if (cx) {
+          cx.font = "700 17px 'Geist', -apple-system, BlinkMacSystemFont, 'SF Pro Display', 'Helvetica Neue', Inter, system-ui, sans-serif";
+          return Math.ceil(cx.measureText(label).width + 64);
+        }
+      } catch { /* ignore */ }
+    }
+    return undefined;
+  }, [label, pillWidth]);
 
   useEffect(() => {
     const stage = stageRef.current!, btn = btnRef.current!;
@@ -893,8 +913,7 @@ export function VenomButton({
       if (reduced) draw(performance.now());
     });
     ro.observe(stage);
-    // the still pill is not re-measured every frame, so redraw when the button itself changes size
-    if (reduced) ro.observe(btn);
+    ro.observe(btn);
     fit();
     let io: IntersectionObserver | null = null;
     const onVisibility = () => {
@@ -985,11 +1004,16 @@ export function VenomButton({
         style={{
           position: "relative",
           zIndex: 20,
-          height: 56,
+          display: "inline-flex",
+          alignItems: "center",
+          justifyContent: "center",
+          height: 54,
+          width: resolvedPillWidth,
+          maxWidth: "100%",
           borderRadius: 9999,
           border: 0,
-          padding: "0 36px",
-          fontSize: 17,
+          padding: "0 32px",
+          fontSize: "clamp(14px, 3.6vw, 17px)",
           fontWeight: 700,
           letterSpacing: "-0.01em",
           color: "#f4f4f4",
