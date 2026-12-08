@@ -100,6 +100,7 @@ test('vercel.json rewrites SPA routes like /projector without intercepting /api 
   assert.ok(spa, 'must rewrite SPA routes to /index.html');
   assert.match(spa.source, /api\//);
   assert.match(spa.source, /sounds\//);
+  assert.match(spa.source, /audio\//);
 });
 
 test('auto_submit_round RPC guards grace window and preserves strict direct-insert locks', () => {

@@ -662,12 +662,10 @@ function AuthScreen({ api, demoPreview = false, onBackToDemo }) {
   }
   const signup = mode === 'signup';
   const submitLabel = saving
-    ? 'Please wait…'
-    : !signup
-      ? 'Sign in'
-      : kind === 'team'
-        ? 'Create account & register team'
-        : 'Create account';
+    ? (signup ? 'Creating account...' : 'Please wait…')
+    : signup
+      ? (kind === 'team' ? 'Create account & register team' : 'Create account')
+      : 'Sign in';
   return <div className="center-screen auth-bg"><div className="auth-card">
     {demoPreview && onBackToDemo && (
       <div className="demo-preview-back">

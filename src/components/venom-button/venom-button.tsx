@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { motion, useReducedMotion } from "framer-motion";
 import { cn } from "@/lib/utils";
 
@@ -215,6 +215,8 @@ export type VenomButtonProps = {
    * Off by default: the button only reacts to the visitor's own cursor or finger.
    */
   autoplay?: boolean;
+  /** Optional explicit width (in px) for the glossy black pill; otherwise auto-measured from label. */
+  pillWidth?: number;
   type?: "button" | "submit" | "reset";
   disabled?: boolean;
   className?: string;
@@ -231,6 +233,7 @@ export function VenomButton({
   cursor = "glove",
   height = 420,
   autoplay,
+  pillWidth,
   type = "button",
   disabled = false,
   className,
@@ -243,6 +246,23 @@ export function VenomButton({
   const handRef = useRef<HTMLCanvasElement>(null);
   const [fallback, setFallback] = useState(false);
   const reduced = !!useReducedMotion();
+
+  const resolvedPillWidth = useMemo(() => {
+    if (typeof pillWidth === "number" && Number.isFinite(pillWidth) && pillWidth > 0) {
+      return Math.round(pillWidth);
+    }
+    if (typeof document !== "undefined") {
+      try {
+        const c = document.createElement("canvas");
+        const cx = c.getContext("2d");
+        if (cx) {
+          cx.font = "700 17px 'Geist', -apple-system, BlinkMacSystemFont, 'SF Pro Display', 'Helvetica Neue', Inter, system-ui, sans-serif";
+          return Math.ceil(cx.measureText(label).width + 64);
+        }
+      } catch { /* ignore */ }
+    }
+    return undefined;
+  }, [label, pillWidth]);
 
   useEffect(() => {
     const stage = stageRef.current!, btn = btnRef.current!;
@@ -985,11 +1005,15 @@ export function VenomButton({
         style={{
           position: "relative",
           zIndex: 20,
-          height: 56,
+          display: "inline-flex",
+          alignItems: "center",
+          justifyContent: "center",
+          height: 54,
+          width: resolvedPillWidth,
           maxWidth: "calc(100% - 16px)",
           borderRadius: 9999,
           border: 0,
-          padding: "0 clamp(18px, 5vw, 36px)",
+          padding: "0 clamp(18px, 5vw, 32px)",
           fontSize: "clamp(13.5px, 3.6vw, 17px)",
           fontWeight: 700,
           letterSpacing: "-0.01em",

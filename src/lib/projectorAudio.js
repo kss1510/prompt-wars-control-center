@@ -1,6 +1,6 @@
 const TRACKS = {
   bgm: { src: '/sounds/bgm.mp3', loop: true },
-  tension: { src: '/sounds/tension.mp3', loop: false },
+  tension: { src: '/audio/r4-last-30s.mp3', loop: false },
   siren: { src: '/sounds/siren.mp3', loop: false },
   fanfare: { src: '/sounds/fanfare.mp3', loop: false }
 };
@@ -60,6 +60,16 @@ export function createProjectorAudio() {
   const failed = new Set();
   const pendingFallback = new Set();
   const activeOscillators = new Set();
+  let customAudioEl = null;
+  let customTrackId = null;
+  let customFadeTimer = null;
+  const activeFadeOuts = new Set();
+  const trackCache = new Map();
+  const trackHandlers = new WeakMap();
+  const playerFadeTimers = new Map();
+  let tensionFallbackTimer = null;
+  let tensionPlaying = false;
+  let tensionOnEnded = null;
   let bgmTimer = null;
   let paSpeechTimer = null;
   let volume = 0.8;
@@ -107,6 +117,178 @@ export function createProjectorAudio() {
     }
   };
 
+  const stopCustomFadeTimer = () => {
+    if (customFadeTimer !== null) {
+      clearInterval(customFadeTimer);
+      customFadeTimer = null;
+    }
+  };
+
+  const detachTrackListeners = (el) => {
+    if (!el) return;
+    const handlers = trackHandlers.get(el);
+    if (!handlers) return;
+    if (typeof el.removeEventListener === 'function') {
+      for (const [type, fn] of handlers) {
+        try { el.removeEventListener(type, fn); } catch { /* ignore */ }
+      }
+    }
+    trackHandlers.delete(el);
+  };
+
+  const attachTrackListeners = (el, pairs) => {
+    detachTrackListeners(el);
+    if (!el || typeof el.addEventListener !== 'function') return;
+    for (const [type, fn] of pairs) {
+      el.addEventListener(type, fn);
+    }
+    trackHandlers.set(el, pairs);
+  };
+
+  const cleanupAudioEl = (el, { disposeSrc = false } = {}) => {
+    if (!el) return;
+    detachTrackListeners(el);
+    try {
+      el.pause();
+      el.currentTime = 0;
+      if (disposeSrc) {
+        el.removeAttribute('src');
+        el.load?.();
+      }
+    } catch { /* ignore */ }
+  };
+
+  const stopAllFadeOuts = ({ disposeSrc = false } = {}) => {
+    for (const entry of activeFadeOuts) {
+      if (entry.timerId !== null) clearInterval(entry.timerId);
+      cleanupAudioEl(entry.el, { disposeSrc });
+    }
+    activeFadeOuts.clear();
+  };
+
+  const cancelFadeOutForEl = (el) => {
+    for (const entry of activeFadeOuts) {
+      if (entry.el === el) {
+        if (entry.timerId !== null) clearInterval(entry.timerId);
+        activeFadeOuts.delete(entry);
+      }
+    }
+  };
+
+  const stopPlayerFade = (key) => {
+    const id = playerFadeTimers.get(key);
+    if (id !== undefined && id !== null) {
+      clearInterval(id);
+      playerFadeTimers.delete(key);
+    }
+  };
+
+  const stopTensionTimers = () => {
+    stopPlayerFade('tension');
+    if (tensionFallbackTimer !== null) {
+      clearTimeout(tensionFallbackTimer);
+      tensionFallbackTimer = null;
+    }
+  };
+
+  const fadeAudioElement = (el, { durationMs = 1000, steps = 20, setTimer, clearTimer, isStillCurrent, onComplete }) => {
+    clearTimer();
+    if (!el || el.paused || el.ended) {
+      onComplete?.();
+      return;
+    }
+    const startVol = Math.max(0, Math.min(1, el.volume));
+    const effectiveSteps = Math.max(4, Math.min(steps, Math.round(durationMs / 25)));
+    const intervalMs = Math.max(20, Math.round(durationMs / effectiveSteps));
+    let step = 0;
+    const timerId = setInterval(() => {
+      step += 1;
+      if (!isStillCurrent(el)) {
+        clearTimer();
+        return;
+      }
+      const ratio = Math.max(0, 1 - step / effectiveSteps);
+      // Perceptual curve drops loudness promptly on fade start instead of hanging near full volume.
+      try { el.volume = startVol * Math.pow(ratio, 2.4); } catch { /* ignore */ }
+      if (step >= effectiveSteps) {
+        clearTimer();
+        onComplete?.();
+      }
+    }, intervalMs);
+    setTimer(timerId);
+  };
+
+  const stopCustomTrackImmediate = () => {
+    stopCustomFadeTimer();
+    const el = customAudioEl;
+    customAudioEl = null;
+    customTrackId = null;
+    cleanupAudioEl(el);
+  };
+
+  const fadeOutAndReleaseCustomTrack = (durationMs = 1500, onDone) => {
+    stopCustomFadeTimer();
+    const el = customAudioEl;
+    customAudioEl = null;
+    customTrackId = null;
+    if (!el) {
+      onDone?.();
+      return;
+    }
+    if (el.paused || el.ended || durationMs <= 0) {
+      cleanupAudioEl(el);
+      onDone?.();
+      return;
+    }
+    const entry = { el, timerId: null };
+    activeFadeOuts.add(entry);
+    fadeAudioElement(el, {
+      durationMs,
+      steps: 24,
+      setTimer: (id) => { entry.timerId = id; },
+      clearTimer: () => {
+        if (entry.timerId !== null) {
+          clearInterval(entry.timerId);
+          entry.timerId = null;
+        }
+      },
+      isStillCurrent: () => activeFadeOuts.has(entry),
+      onComplete: () => {
+        activeFadeOuts.delete(entry);
+        cleanupAudioEl(el);
+        onDone?.();
+      }
+    });
+  };
+
+  const fadeOutPlayerKey = (key, { durationMs = 1000, reset = true, onComplete } = {}) => {
+    stopPlayerFade(key);
+    if (key === 'tension') stopTensionTimers();
+    const el = players.get(key);
+    if (!el || el.paused || el.ended || durationMs <= 0) {
+      pauseKey(key, { reset });
+      if (el) {
+        try { el.volume = volume; } catch { /* ignore */ }
+      }
+      onComplete?.();
+      return;
+    }
+    fadeAudioElement(el, {
+      durationMs,
+      steps: 20,
+      setTimer: (id) => { playerFadeTimers.set(key, id); },
+      clearTimer: () => stopPlayerFade(key),
+      isStillCurrent: (target) => players.get(key) === target && playerFadeTimers.has(key),
+      onComplete: () => {
+        stopPlayerFade(key);
+        pauseKey(key, { reset });
+        if (el) {
+          try { el.volume = volume; } catch { /* ignore */ }
+        }
+        onComplete?.();
+      }
+    });
+  };
   const stopAllSynth = () => {
     stopSynthBgm();
     stopPaSpeech();
@@ -174,6 +356,17 @@ export function createProjectorAudio() {
           playTone(ctx, { freq: 220, startOffset: offset + 0.14, duration: 0.12, volume: volume * 0.4, type: 'sine' }, activeOscillators);
         });
       });
+      if (typeof window !== 'undefined') {
+        if (tensionFallbackTimer !== null) clearTimeout(tensionFallbackTimer);
+        tensionFallbackTimer = window.setTimeout(() => {
+          tensionFallbackTimer = null;
+          tensionPlaying = false;
+          const cb = tensionOnEnded;
+          tensionOnEnded = null;
+          onStateChange?.();
+          cb?.();
+        }, 1800);
+      }
       return;
     }
     if (key === 'siren') {
@@ -224,6 +417,15 @@ export function createProjectorAudio() {
             onStateChange?.();
           }
         });
+      } else if (key === 'tension') {
+        audio.addEventListener('ended', () => {
+          stopTensionTimers();
+          tensionPlaying = false;
+          const cb = tensionOnEnded;
+          tensionOnEnded = null;
+          onStateChange?.();
+          cb?.();
+        });
       }
       players.set(key, audio);
       return audio;
@@ -234,6 +436,7 @@ export function createProjectorAudio() {
   };
 
   const safePlay = (key, { restart = true } = {}) => {
+    stopPlayerFade(key);
     const audio = getPlayer(key);
     if (!audio) {
       playSynthFallback(key);
@@ -279,11 +482,137 @@ export function createProjectorAudio() {
     },
     getVolume: () => volume,
     isBgmPlaying: () => bgmPlaying,
+    isTensionPlaying: () => tensionPlaying,
     setVolume(next) {
       volume = clampVolume(next);
-      for (const audio of players.values()) {
+      for (const [key, audio] of players.entries()) {
+        if (playerFadeTimers.has(key)) continue;
         try { audio.volume = volume; } catch { /* ignore */ }
       }
+      if (customAudioEl && customFadeTimer === null) {
+        try { customAudioEl.volume = volume; } catch { /* ignore */ }
+      }
+      onStateChange?.();
+    },
+    getActiveTrackId: () => customTrackId,
+    preloadTracks(tracks = []) {
+      if (typeof Audio !== 'function' || !Array.isArray(tracks)) return;
+      for (const track of tracks) {
+        if (!track?.src || trackCache.has(track.src)) continue;
+        try {
+          const audio = new Audio(track.src);
+          audio.preload = 'auto';
+          audio.load?.();
+          trackCache.set(track.src, audio);
+        } catch { /* ignore */ }
+      }
+    },
+    playTrack(track, { onEnded, onMissing, onBlocked, onProgress, crossfadeMs = 1500 } = {}) {
+      if (!track || !track.src) return false;
+      this.pauseBgm({ fadeMs: crossfadeMs });
+      this.stopTension({ fadeMs: Math.min(crossfadeMs, 1000) });
+      this.stopFanfare({ fadeMs: Math.min(crossfadeMs, 800) });
+      if (typeof Audio !== 'function') {
+        fadeOutAndReleaseCustomTrack(crossfadeMs);
+        onMissing?.(track);
+        return false;
+      }
+      try {
+        let audio = trackCache.get(track.src) || null;
+        if (audio && audio === customAudioEl) {
+          stopCustomTrackImmediate();
+        } else {
+          fadeOutAndReleaseCustomTrack(crossfadeMs);
+        }
+        if (audio) {
+          cancelFadeOutForEl(audio);
+          detachTrackListeners(audio);
+          try {
+            audio.pause();
+            audio.currentTime = 0;
+          } catch { /* ignore */ }
+        } else {
+          audio = new Audio(track.src);
+          trackCache.set(track.src, audio);
+        }
+        audio.loop = Boolean(track.loop);
+        audio.preload = 'auto';
+        audio.volume = volume;
+        customAudioEl = audio;
+        customTrackId = track.id;
+        let reportedMissing = false;
+        const emitProgress = () => {
+          if (customAudioEl !== audio) return;
+          const cur = Number(audio.currentTime || 0);
+          const dur = Number.isFinite(audio.duration) ? Number(audio.duration) : 0;
+          // Auto-fade natural track endings smoothly instead of cutting abruptly at EOF.
+          if (!audio.loop && dur > 8 && cur > 0) {
+            const rem = dur - cur;
+            if (rem > 0 && rem <= 2.5) {
+              const tailGain = Math.pow(Math.max(0, rem / 2.5), 2);
+              try { audio.volume = volume * tailGain; } catch { /* ignore */ }
+            }
+          }
+          onProgress?.({
+            trackId: track.id,
+            currentTime: cur,
+            duration: dur
+          });
+        };
+        const reportMissing = () => {
+          if (reportedMissing || customAudioEl !== audio) return;
+          reportedMissing = true;
+          stopCustomTrackImmediate();
+          onStateChange?.();
+          onMissing?.(track);
+        };
+        const onEndedHandler = () => {
+          if (customAudioEl === audio && !audio.loop) {
+            stopCustomTrackImmediate();
+            onStateChange?.();
+            onEnded?.(track);
+          }
+        };
+        attachTrackListeners(audio, [
+          ['loadedmetadata', emitProgress],
+          ['timeupdate', emitProgress],
+          ['error', reportMissing],
+          ['ended', onEndedHandler]
+        ]);
+        const playPromise = audio.play();
+        if (playPromise && typeof playPromise.catch === 'function') {
+          playPromise.catch((err) => {
+            if (customAudioEl !== audio) return;
+            if (err?.name === 'NotAllowedError') {
+              stopCustomTrackImmediate();
+              onStateChange?.();
+              onBlocked?.(track);
+              return;
+            }
+            if (err?.name === 'AbortError') return;
+            reportMissing();
+          });
+        }
+        emitProgress();
+        onStateChange?.();
+        return true;
+      } catch {
+        stopCustomTrackImmediate();
+        onStateChange?.();
+        onMissing?.(track);
+        return false;
+      }
+    },
+    fadeOutTrack(durationMs = 1500, onDone) {
+      if (!customAudioEl) {
+        stopCustomFadeTimer();
+        customTrackId = null;
+        onStateChange?.();
+        onDone?.();
+        return;
+      }
+      // Clear active track id immediately so UI/sync reflects Stop right away while audio fades smoothly.
+      fadeOutAndReleaseCustomTrack(durationMs, onDone);
       onStateChange?.();
     },
     toggleBgm() {
@@ -294,31 +623,73 @@ export function createProjectorAudio() {
       return this.playBgm();
     },
     playBgm() {
+      this.stopTension({ fadeMs: 1000 });
+      this.stopFanfare({ fadeMs: 800 });
+      fadeOutAndReleaseCustomTrack(1200);
       bgmPlaying = true;
       safePlay('bgm', { restart: false });
       onStateChange?.();
       return typeof window !== 'undefined';
     },
-    pauseBgm() {
+    pauseBgm({ fadeMs = 1200 } = {}) {
       stopSynthBgm();
-      pauseKey('bgm', { reset: false });
       bgmPlaying = false;
+      fadeOutPlayerKey('bgm', {
+        durationMs: fadeMs,
+        reset: false,
+        onComplete: () => { onStateChange?.(); }
+      });
       onStateChange?.();
     },
-    playTension() {
-      this.pauseBgm();
+    playTension({ onEnded } = {}) {
+      this.pauseBgm({ fadeMs: 1000 });
+      this.stopFanfare({ fadeMs: 800 });
+      fadeOutAndReleaseCustomTrack(1200);
+      stopTensionTimers();
+      tensionOnEnded = typeof onEnded === 'function' ? onEnded : null;
+      tensionPlaying = true;
       safePlay('tension', { restart: true });
+      onStateChange?.();
+    },
+    stopTension({ fadeMs = 1000 } = {}) {
+      if (fadeMs > 0) {
+        this.fadeOutTension(fadeMs);
+        return;
+      }
+      stopTensionTimers();
+      tensionPlaying = false;
+      tensionOnEnded = null;
+      pauseKey('tension', { reset: true });
+      onStateChange?.();
+    },
+    fadeOutTension(durationMs = 1000, onDone) {
+      tensionPlaying = false;
+      tensionOnEnded = null;
+      fadeOutPlayerKey('tension', {
+        durationMs,
+        reset: true,
+        onComplete: () => {
+          onStateChange?.();
+          onDone?.();
+        }
+      });
+      onStateChange?.();
     },
     playSiren() {
       playPaAlertSequence();
     },
     stopSiren() {
       stopPaSpeech();
-      pauseKey('siren', { reset: true });
+      fadeOutPlayerKey('siren', { durationMs: 400, reset: true });
     },
     playFanfare() {
-      this.pauseBgm();
+      this.pauseBgm({ fadeMs: 1000 });
+      this.stopTension({ fadeMs: 1000 });
+      fadeOutAndReleaseCustomTrack(1200);
       safePlay('fanfare', { restart: true });
+    },
+    stopFanfare({ fadeMs = 900 } = {}) {
+      fadeOutPlayerKey('fanfare', { durationMs: fadeMs, reset: true });
     },
     playWarningChime() {
       withReadyCtx(ctx => {
@@ -332,14 +703,34 @@ export function createProjectorAudio() {
         playTone(ctx, { freq: 1174.66, startOffset: 0.16, duration: 0.2, volume, type: 'triangle' }, activeOscillators);
       });
     },
-    muteAll() {
+    muteAll({ fadeMs = 600 } = {}) {
       stopAllSynth();
-      for (const key of Object.keys(TRACKS)) pauseKey(key, { reset: true });
+      stopTensionTimers();
+      tensionPlaying = false;
+      tensionOnEnded = null;
       bgmPlaying = false;
+      if (fadeMs > 0) {
+        fadeOutAndReleaseCustomTrack(fadeMs);
+        for (const key of Object.keys(TRACKS)) {
+          fadeOutPlayerKey(key, { durationMs: fadeMs, reset: true });
+        }
+      } else {
+        stopAllFadeOuts();
+        stopCustomTrackImmediate();
+        for (const key of Object.keys(TRACKS)) {
+          stopPlayerFade(key);
+          pauseKey(key, { reset: true });
+        }
+      }
       onStateChange?.();
     },
     dispose() {
-      this.muteAll();
+      this.muteAll({ fadeMs: 0 });
+      stopAllFadeOuts({ disposeSrc: true });
+      for (const cached of trackCache.values()) {
+        cleanupAudioEl(cached, { disposeSrc: true });
+      }
+      trackCache.clear();
       for (const audio of players.values()) {
         try {
           audio.removeAttribute('src');

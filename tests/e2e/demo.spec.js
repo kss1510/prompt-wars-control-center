@@ -738,7 +738,7 @@ test('projector control syncs timer with rounds, controls live rounds, and drive
   await expect(page.getByLabel('Synced round countdown')).toHaveText('12:00');
   await page.getByRole('tab', { name: 'Timer' }).click();
   await expect(page.getByTestId('projector-timer')).toContainText('12:00');
-  await expect(page.getByTestId('projector-timer')).toContainText('Ready · 12 min — waiting to open');
+  await expect(page.getByTestId('projector-timer')).toContainText('READY');
 
   // Launch /projector in a second tab and unlock audio without forcing fullscreen.
   const popupPromise = context.waitForEvent('page');
@@ -746,7 +746,7 @@ test('projector control syncs timer with rounds, controls live rounds, and drive
   const stagePage = await popupPromise;
   await stagePage.waitForLoadState('domcontentloaded');
   await expect(stagePage.getByTestId('projector-unlock')).toBeVisible();
-  await stagePage.getByTestId('projector-unlock').getByRole('button', { name: 'Enable audio without fullscreen' }).click();
+  await stagePage.getByTestId('projector-unlock').getByRole('button', { name: 'Audio only' }).click();
   await expect(stagePage.getByTestId('projector-unlock')).toHaveCount(0);
   await expect(page.getByText('Live · Audio ready')).toBeVisible({ timeout: 10000 });
   await expect(stagePage.getByTestId('projector-timer')).toContainText('12:00');
@@ -777,7 +777,7 @@ test('projector control syncs timer with rounds, controls live rounds, and drive
   await expect(page.getByLabel('Round to control')).toHaveValue('2');
   await expect(page.getByLabel('Synced round countdown')).toHaveText('13:00');
   await expect(stagePage.getByTestId('projector-timer')).toContainText('00:00', { timeout: 10000 });
-  await expect(stagePage.getByTestId('projector-timer')).toContainText('Round closed', { timeout: 10000 });
+  await expect(stagePage.getByTestId('projector-timer')).toContainText(/round closed/i, { timeout: 10000 });
 
   await stagePage.close();
 });
