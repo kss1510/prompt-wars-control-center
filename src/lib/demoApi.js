@@ -5,8 +5,8 @@ import { ROUNDS, EVENT_DEFAULTS, SUBMISSION_FIELDS, DEFAULT_ROUND_TASKS, DEFAULT
 import { simulateJudge, simulateChatbot } from './aiJudge.js';
 import { missingDeliverables, platformChoiceError, scoreError, isRoundAccepting, isRoundClosed, teamSizeIssues, teamsWithoutRepresentative, normalizeNames, memberNamesError, teamRegistrationError, teamRolesError, roundFor } from './rules.js';
 
-const KEY = 'pw-demo-v5'; // v5: teams of 5 with roles (v4: in-app tasks, Round 2 chatbot, simulated AI judge)
-const SESSION_KEY = 'pw-demo-v5-session';
+const KEY = 'pw-demo-v6'; // v6: teams of 2-4 with roles (v5: teams of 5)
+const SESSION_KEY = 'pw-demo-v6-session';
 const DEMO_SYNC_CHANNEL = 'pw-demo-sync';
 const now = () => new Date().toISOString();
 const persona = (id, full_name, role) => ({ id, full_name, email: `${id}@demo.local`, role });
@@ -22,8 +22,8 @@ function seed() {
     persona('demo-unassigned-2', 'Hari (demo, unassigned)', 'student')
   ];
   const teams = [
-    { id: 1, name: 'Demo Team Nova', member_names: ['Asha', 'Bilal', 'Chitra', 'Dev', 'Ira'], member_roles: ['Pilot', 'Prompt Crafter', 'Prompt Crafter', 'Debugger/Verifier', 'Strategist/Scribe'], created_at: now() },
-    { id: 2, name: 'Demo Team Orbit', member_names: ['Esha', 'Farhan', 'Gauri', 'Hari', 'Isha'], member_roles: ['Pilot', 'Prompt Crafter', 'Prompt Crafter', 'Debugger/Verifier', 'Strategist/Scribe'], created_at: now() }
+    { id: 1, name: 'Demo Team Nova', member_names: ['Asha', 'Bilal', 'Chitra', 'Dev'], member_roles: ['Pilot', 'Prompt Crafter', 'Prompt Crafter', 'Debugger/Verifier'], created_at: now() },
+    { id: 2, name: 'Demo Team Orbit', member_names: ['Esha', 'Farhan', 'Gauri', 'Hari'], member_roles: ['Pilot', 'Prompt Crafter', 'Prompt Crafter', 'Debugger/Verifier'], created_at: now() }
   ];
   const memberships = [
     { team_id: 1, user_id: 'demo-nova-1', created_at: now() },
@@ -154,7 +154,9 @@ export function createDemoApi(storage = globalThis.localStorage) {
       const staff = isStaff();
       const myTeam = teamOf(profile.id);
       const visible = staff || db.settings.leaderboard_visible;
-      const ownSubs = db.submissions.filter(s => staff || s.team_id === myTeam);
+      const ownSubs = db.submissions
+        .filter(s => staff || s.team_id === myTeam)
+        .sort((a, b) => new Date(b.created_at || 0) - new Date(a.created_at || 0) || (b.id || 0) - (a.id || 0));
       return structuredClone({
         profile, teams: db.teams,
         memberships: db.memberships.filter(m => staff || m.user_id === profile.id),
@@ -582,7 +584,14 @@ export function createDemoApi(storage = globalThis.localStorage) {
       }
       const nextMins = minutes !== null && minutes !== undefined ? Number(minutes) : r.duration_minutes;
       const before = { ...r };
-      if (status === 'open') Object.assign(r, { status, opens_at: r.status === 'open' ? r.opens_at : now(), closes_at: new Date(Date.now() + nextMins * 60000).toISOString() });
+      if (status === 'open') {
+        const opensAt = r.status === 'open' && r.opens_at ? r.opens_at : now();
+        const closesAt = new Date(Date.now() + nextMins * 60000).toISOString();
+        const totalMins = r.status === 'open' && r.opens_at
+          ? Math.max(1, Math.min(120, Math.round((new Date(closesAt).getTime() - new Date(opensAt).getTime()) / 60000)))
+          : nextMins;
+        Object.assign(r, { status, opens_at: opensAt, closes_at: closesAt, duration_minutes: totalMins });
+      }
       else if (status === 'closed') Object.assign(r, { status, closes_at: !r.closes_at || new Date(r.closes_at) > new Date() ? now() : r.closes_at });
       else Object.assign(r, { status: 'upcoming', opens_at: null, closes_at: null, duration_minutes: nextMins });
       audit('rounds', 'UPDATE', before, { ...r });

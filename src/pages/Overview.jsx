@@ -1,7 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { MemberChips, RosterEditor, rosterRows, rosterArrays } from '../components/roster.jsx';
 import { ROUNDS, MAX_TOTAL } from '../data';
-import { readinessChecks, isRoundAccepting, roundFor, normalizeNames, teamRegistrationError, formatTeamSize } from '../lib/rules';
+import { readinessChecks, isRoundAccepting, isRoundClosed, roundFor, normalizeNames, teamRegistrationError, formatTeamSize } from '../lib/rules';
 import { useDeadlineTick } from '../lib/clock';
 import { PageHead, Stat, Empty, StatusBadge, RoundState, Field } from '../components/ui';
 import { PlatformPicker } from '../components/PlatformPicker';
@@ -97,7 +97,7 @@ function StaffSummary({ctx}){
       <section className="panel"><div className="panel-title"><div><h2>Rounds</h2><p className="muted">Submissions per round · cumulative points</p></div><button className="text-button" onClick={()=>ctx.setPage('tracker')}>Round tracker <ArrowUpRight size={15} weight="duotone"/></button></div>
         <div className="round-list">{ROUNDS.map(r=>{const n=active.filter(s=>s.round_id===r.id).length;return <div className="round-row" key={r.id}><span className="round-number">{String(r.id)}</span><div><b>{r.name}</b><p className="muted">{n}/{d.teams.length} teams submitted · <RoundState round={ctx.roundRow(r.id)}/></p></div><strong>{r.max} pts</strong></div>;})}</div></section>
       <section className="panel"><div className="panel-title"><div><h2>Judging queue</h2><p className="muted">Oldest first</p></div></div>
-        {[...awaiting].reverse().slice(0,6).map(s=><button className="activity-row as-button" key={s.id} onClick={()=>ctx.setModal({type:'review',submissionId:s.id})}><span className="activity-icon"><Pulse size={16} weight="duotone"/></span><div><b>{ctx.teamName(s.team_id)}</b><p className="muted">Round {s.round_id} · {roundFor(s.round_id)?.name||''} · {ctx.platformName(s.platform_id)}</p></div><StatusBadge status={s.status}/></button>)}
+        {[...awaiting].sort((a,b)=>new Date(a.created_at||0)-new Date(b.created_at||0)||(a.id||0)-(b.id||0)).slice(0,6).map(s=><button className="activity-row as-button" key={s.id} onClick={()=>ctx.setModal({type:'review',submissionId:s.id})}><span className="activity-icon"><Pulse size={16} weight="duotone"/></span><div><b>{ctx.teamName(s.team_id)}</b><p className="muted">Round {s.round_id} · {roundFor(s.round_id)?.name||''} · {ctx.platformName(s.platform_id)}</p></div><StatusBadge status={s.status}/></button>)}
         {!awaiting.length&&<Empty text="Nothing waiting for judges."/>}</section>
     </div>
   </>;
@@ -122,7 +122,7 @@ function MyTeam({ctx}){
         {ctx.briefFor(r.id)?.brief&&<div className="task-box"><div className="rubric-label">Your task</div><p>{ctx.briefFor(r.id).brief}</p>{r.id===4&&ctx.briefFor(r.id).update_text&&<div className="update-box"><b>Surprise update:</b> {ctx.briefFor(r.id).update_text}</div>}</div>}
         {r.id===2&&accepting&&d.chatConfig&&<button className="button small" onClick={()=>ctx.setPage('chatbot')}>Open the Round 2 chatbot</button>}
         <PlatformPicker ctx={ctx} teamId={myTeamId} roundId={r.id} compact/>
-        {sub&&d.settings.ai_judging&&['pending','scoring','failed'].includes(sub.ai_status)&&!ctx.isFullyScored(sub)&&<p className="hint">{sub.ai_status==='scoring'?'The AI judge is scoring this round…':'Submitted. The AI judge scores every team when the round closes.'}</p>}
+        {sub&&d.settings.ai_judging&&['pending','scoring','failed'].includes(sub.ai_status)&&!ctx.isFullyScored(sub)&&<p className="hint">{sub.ai_status==='scoring'?'The AI judge is scoring this round…':isRoundClosed(live, now)?(sub.ai_status==='failed'?'Round closed — AI judge retrying shortly.':'Round closed — the AI judge is queued to score this entry.'):'Submitted. The AI judge scores every team when the round closes.'}</p>}
         {sub?<div className="round-sub"><StatusBadge status={sub.status}/>{ctx.isFullyScored(sub)&&<b>{ctx.subTotal(sub.id)} / {r.max}</b>}
             <button className="button small" onClick={()=>ctx.setModal({type:'review',submissionId:sub.id})}>View</button>
             {accepting&&sub.status==='Submitted'&&<button className="button small" onClick={()=>ctx.setModal({type:'submit',submissionId:sub.id})}>Edit</button>}</div>
@@ -197,7 +197,7 @@ function TeamDetails({ctx,team,names,roles}){
   return <section className="panel"><div className="panel-title"><div><h2>{team.name}</h2><p className="muted">{names.length} member{names.length===1?'':'s'} · same team for all four rounds{locked?' · finalized':''}</p></div><span className="tag">Team</span></div>
     {editing?<form onSubmit={save} noValidate>
         <Field label="Team name"><input maxLength="60" value={teamName} onChange={e=>setTeamName(e.target.value)}/></Field>
-        <RosterEditor rows={rows} onChange={setRows} firstLabel="You (team representative)" hint={`${draft.names.length} members including you (needs ${formatTeamSize(min,max)}).`}/>
+        <RosterEditor rows={rows} onChange={setRows} firstLabel="You (team representative)" hint={`${draft.names.length} member${draft.names.length===1?'':'s'} including you (needs ${formatTeamSize(min,max)}).`}/>
         {problem&&<div className="alert error" role="alert">{problem}</div>}
         <div className="inline-form"><button className="button small primary" disabled={saving}>Save team details</button><button type="button" className="button small" onClick={()=>{setEditing(false);setProblem('');reset();}}>Cancel</button></div></form>
       :<><MemberChips names={names} roles={roles}/>

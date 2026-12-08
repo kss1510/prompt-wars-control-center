@@ -2,7 +2,7 @@ import React from 'react';
 import { DEFAULT_ROLE_ORDER, TEAM_ROLES, rosterArrays } from '../lib/rules.js';
 
 /** Editable rows ({name, role}) for a team, sized to the maximum team size. */
-export function rosterRows(names = [], roles = [], max = 5, { suggest = true } = {}) {
+export function rosterRows(names = [], roles = [], max = 4, { suggest = true } = {}) {
   const size = Math.max(max, names.length);
   const hasRoles = roles.some(Boolean);
   return Array.from({ length: size }, (_, i) => ({
@@ -46,7 +46,7 @@ export function RosterEditor({ rows, onChange, firstLabel, firstName, optionalRo
 /** Member chips: "Name · Role". */
 export function MemberChips({ names = [], roles = [], empty = 'No member names yet.' }) {
   return <div className="member-chips">
-    {names.map((n, i) => <span key={n} className="chip">{n}{roles[i] && <small className="muted"> · {roles[i]}</small>}</span>)}
+    {names.map((n, i) => <span key={`${n}-${i}`} className="chip">{n}{roles[i] && <small className="muted"> · {roles[i]}</small>}</span>)}
     {!names.length && <span className="muted">{empty}</span>}
   </div>;
 }

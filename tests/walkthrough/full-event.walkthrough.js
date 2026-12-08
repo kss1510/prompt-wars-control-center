@@ -109,7 +109,7 @@ test('Prompt Wars — full event walkthrough (AI-judged)', async ({ page }) => {
   await caption(page, 'Team registration', 'The representative registers the team: name plus 5 members, each with a role');
   const form = page.getByRole('region', { name: 'Register your team' });
   await form.getByLabel('Team name').fill('Demo Team Comet');
-  for (const [i, n] of ['Jay', 'Kiran', 'Leela', 'Mira', 'Noor'].entries()) await form.getByLabel(`Member ${i + 1} name`).fill(n);
+  for (const [i, n] of ['Jay', 'Kiran', 'Leela', 'Mira'].entries()) await form.getByLabel(`Member ${i + 1} name`).fill(n);
   await form.locator('.roster').scrollIntoViewIfNeeded();
   await caption(page, 'Team roles', 'Pilot · two Prompt Crafters · Debugger/Verifier · Strategist/Scribe, as in the event proposal; teammates need no account');
   await form.getByRole('button', { name: 'Register team' }).click();

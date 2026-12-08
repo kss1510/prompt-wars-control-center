@@ -40,7 +40,7 @@ test('migration is re-runnable on top of the baseline schema', async () => {
   const [{ tie_break_rule }] = await t.sql('select tie_break_rule from public.event_settings');
   assert.match(tie_break_rule, /^Higher Round 4 score, then Round 3, then Round 2, then Round 1/);
   const [sizes] = await t.sql('select team_min_size, team_max_size from public.event_settings');
-  assert.deepEqual(sizes, { team_min_size: 5, team_max_size: 5 }, 'approved proposal: teams of 5');
+  assert.deepEqual(sizes, { team_min_size: 2, team_max_size: 4 }, 'teams of 2–4 members');
   const rounds = await t.sql('select id, max_points, criteria_max from public.rounds order by id');
   assert.deepEqual(rounds.map(r => [r.id, r.max_points]), [[1, 25], [2, 30], [3, 35], [4, 40]]);
   for (const r of rounds) assert.equal(r.criteria_max.reduce((x, y) => x + y, 0), r.max_points);
@@ -332,8 +332,13 @@ test('rounds open and close on the database clock; only hosts control them', asy
   await t.reject(a[0], `update public.rounds set status = 'open'`, [], /permission denied/);
   const [opened] = await t.as(host, `select * from public.host_update_round(1::smallint, 'open', 12)`);
   assert.equal(opened.status, 'open');
+  assert.equal(Number(opened.duration_minutes), 12);
   const minutes = (new Date(opened.closes_at) - new Date(opened.opens_at)) / 60000;
   assert.ok(Math.abs(minutes - 12) < 0.1, `deadline should be 12 minutes after opening, got ${minutes}`);
+  const [extended] = await t.as(host, `select * from public.host_update_round(1::smallint, 'open', 16)`);
+  assert.equal(Number(extended.duration_minutes), 16);
+  const extMinutes = (new Date(extended.closes_at) - new Date(extended.opens_at)) / 60000;
+  assert.ok(Math.abs(extMinutes - 16) < 0.1, `extended deadline should be 16 minutes after opening, got ${extMinutes}`);
   await choose(t, a[0], 1, p.chatgpt);
   await t.as(host, `select public.host_update_round(1::smallint, 'closed')`);
   await t.reject(a[0], ...insertSubmission(await teamOf(t, a[0]), 1), /not open/);
@@ -525,36 +530,39 @@ test('AI judge: only the server records scores; they count at once; a human over
   assert.ok(audits[0].n >= 3, 'AI score writes are audited (actor = service)');
 });
 
-test('teams of 5 with the proposal roles: Pilot, two Prompt Crafters, Debugger/Verifier, Strategist/Scribe', async () => {
+test('teams of 2–4 with the proposal roles: Pilot, two Prompt Crafters, Debugger/Verifier, Strategist/Scribe', async () => {
   const t = await createDb();
   const host = await t.user('host', 'Host');
   const rep = await t.user('student', 'Rep');
-  const five = ['Rep', 'Two', 'Three', 'Four', 'Five'];
-  const reg = (names, roles) => t.as(rep, 'select public.register_team($1, $2::text[], $3::text[]) id', ['Five Star', names, roles]);
-  await t.reject(rep, 'select public.register_team($1, $2::text[], $3::text[])', ['Four', five.slice(0, 4), ROLE_ORDER.slice(0, 4)], /need 5 to 5 members/);
-  await t.reject(rep, 'select public.register_team($1, $2::text[], $3::text[])', ['NoRoles', five, []], /Choose a role for every team member/);
-  await t.reject(rep, 'select public.register_team($1, $2::text[], $3::text[])', ['TwoPilots', five, ['Pilot', 'Pilot', 'Prompt Crafter', 'Debugger/Verifier', 'Strategist/Scribe']], /one Pilot/);
-  await t.reject(rep, 'select public.register_team($1, $2::text[], $3::text[])', ['ThreeCrafters', five, ['Pilot', 'Prompt Crafter', 'Prompt Crafter', 'Prompt Crafter', 'Strategist/Scribe']], /two Prompt Crafters/);
-  await t.reject(rep, 'select public.register_team($1, $2::text[], $3::text[])', ['Odd', five, [...ROLE_ORDER.slice(0, 4), 'Captain']], /"Captain" is not a team role/);
-  // A blank row is dropped together with its role.
-  const [{ id }] = await reg([...five.slice(0, 2), '', ...five.slice(2)], ['Pilot', 'Prompt Crafter', 'Strategist/Scribe', 'Prompt Crafter', 'Debugger/Verifier', 'Strategist/Scribe']);
+  const repTwo = await t.user('student', 'RepTwo');
+  const four = ['Rep', 'Two', 'Three', 'Four'];
+  const reg = (names, roles) => t.as(rep, 'select public.register_team($1, $2::text[], $3::text[]) id', ['Four Star', names, roles]);
+  await t.reject(rep, 'select public.register_team($1, $2::text[], $3::text[])', ['Solo', ['Rep'], ['Pilot']], /need 2 to 4 members/);
+  await t.reject(rep, 'select public.register_team($1, $2::text[], $3::text[])', ['Five', [...four, 'Five'], ROLE_ORDER], /need 2 to 4 members/);
+  await t.reject(rep, 'select public.register_team($1, $2::text[], $3::text[])', ['NoRoles', four, []], /Choose a role for every team member/);
+  await t.reject(rep, 'select public.register_team($1, $2::text[], $3::text[])', ['TwoPilots', four, ['Pilot', 'Pilot', 'Prompt Crafter', 'Debugger/Verifier']], /one Pilot/);
+  await t.reject(rep, 'select public.register_team($1, $2::text[], $3::text[])', ['ThreeCrafters', four, ['Pilot', 'Prompt Crafter', 'Prompt Crafter', 'Prompt Crafter']], /two Prompt Crafters/);
+  await t.reject(rep, 'select public.register_team($1, $2::text[], $3::text[])', ['Odd', four, [...ROLE_ORDER.slice(0, 3), 'Captain']], /"Captain" is not a team role/);
+  // Any 2-4 members are accepted, and a blank row is dropped together with its role.
+  await t.as(repTwo, 'select public.register_team($1, $2::text[], $3::text[]) id', ['Two Pair', ['RepTwo', 'Partner', '', ''], ['Pilot', 'Prompt Crafter', 'Prompt Crafter', 'Debugger/Verifier']]);
+  const [{ id }] = await reg([...four.slice(0, 2), '', ...four.slice(2)], ['Pilot', 'Prompt Crafter', 'Strategist/Scribe', 'Prompt Crafter', 'Debugger/Verifier']);
   const [team] = await t.sql('select member_names, member_roles from public.teams where id = $1', [id]);
-  assert.deepEqual(team, { member_names: five, member_roles: ['Pilot', 'Prompt Crafter', 'Prompt Crafter', 'Debugger/Verifier', 'Strategist/Scribe'] });
+  assert.deepEqual(team, { member_names: four, member_roles: ['Pilot', 'Prompt Crafter', 'Prompt Crafter', 'Debugger/Verifier'] });
 
-  // The representative can swap roles; the mix must still fit.
-  const swapped = ['Strategist/Scribe', 'Prompt Crafter', 'Prompt Crafter', 'Debugger/Verifier', 'Pilot'];
-  await t.as(rep, 'select public.update_my_team($1, $2::text[], $3::text[])', ['Five Star', five, swapped]);
+  // The representative can swap roles or resize within 2–4; the mix must still fit.
+  const swapped = ['Strategist/Scribe', 'Prompt Crafter', 'Prompt Crafter', 'Pilot'];
+  await t.as(rep, 'select public.update_my_team($1, $2::text[], $3::text[])', ['Four Star', four, swapped]);
   assert.deepEqual((await t.sql('select member_roles from public.teams where id = $1', [id]))[0].member_roles, swapped);
-  await t.reject(rep, 'select public.update_my_team($1, $2::text[], $3::text[])', ['Five Star', five, ROLE_ORDER.slice(0, 4)], /Choose a role for every team member/);
-  const direct = await t.as(rep, `update public.teams set member_roles = '{Pilot,Pilot,Pilot,Pilot,Pilot}' where id = $1 returning id`, [id]);
+  await t.reject(rep, 'select public.update_my_team($1, $2::text[], $3::text[])', ['Four Star', four, ROLE_ORDER.slice(0, 3)], /Choose a role for every team member/);
+  const direct = await t.as(rep, `update public.teams set member_roles = '{Pilot,Pilot,Pilot,Pilot}' where id = $1 returning id`, [id]);
   assert.equal(direct.length, 0, 'a representative cannot write roles directly');
 
   // Hosts: roles optional, but a given mix must fit; new names without roles drop the old roles.
-  await t.reject(host, `update public.teams set member_roles = '{Pilot,Pilot,Prompt Crafter,Debugger/Verifier,Strategist/Scribe}' where id = $1`, [id], /one Pilot/);
-  await t.as(host, `update public.teams set member_names = '{A,B,C,D,E}' where id = $1`, [id]);
+  await t.reject(host, `update public.teams set member_roles = '{Pilot,Pilot,Prompt Crafter,Debugger/Verifier}' where id = $1`, [id], /one Pilot/);
+  await t.as(host, `update public.teams set member_names = '{A,B,C}' where id = $1`, [id]);
   assert.deepEqual((await t.sql('select member_roles from public.teams where id = $1', [id]))[0].member_roles, [], 'stale roles are dropped');
-  await t.as(host, 'update public.teams set member_names = $2, member_roles = $3 where id = $1', [id, five, ROLE_ORDER]);
-  assert.deepEqual((await t.sql('select member_roles from public.teams where id = $1', [id]))[0].member_roles, ROLE_ORDER);
+  await t.as(host, 'update public.teams set member_names = $2, member_roles = $3 where id = $1', [id, four, ROLE_ORDER.slice(0, 4)]);
+  assert.deepEqual((await t.sql('select member_roles from public.teams where id = $1', [id]))[0].member_roles, ROLE_ORDER.slice(0, 4));
 
   await t.as(host, 'select public.host_set_teams_locked(true)');
   await t.reject(host, `update public.teams set member_roles = $2 where id = $1`, [id, swapped], /Teams are finalized/);

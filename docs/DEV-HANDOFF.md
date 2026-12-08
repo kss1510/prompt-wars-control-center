@@ -85,14 +85,16 @@
 | 2026-11-14 | `2b27184` | `kss1510` | `origin/main`, `origin/sampath` | Handover: email confirmation is already off |
 | 2026-12-03 | `8f4e392` | `rvkarthik579` | `origin/feature/projector-and-host-ui`, local `sampath` | `feat: workspace UI overhaul, interactive topographic background, liquid glass sidebar, and projector stage` (46 files: +9,879 / −425; adds `@paper-design/shaders-react`, `@phosphor-icons/react`, `framer-motion`, Projector stage & control routes, immersive mode, audio/wake-lock helpers, new unit/E2E tests) |
 
-### Branch & Remote State (as of 2026-12-03)
-- `main` / `origin/main`: `2b27184` (live Vercel production deploys from `main`)
-- `origin/feature/projector-and-host-ui`: `8f4e392`
-- `origin/sampath`: `2b27184` (created & pushed initially before `8f4e392` was pushed upstream)
-- Local `sampath`: `8f4e392` + local uncommitted fixes listed in Session Log below
-- **Database migrations needed for current `sampath` diff (before merging to `main`):**
+### Branch & Remote State (as of 2026-12-08)
+- `main` / `origin/main` / `sampath` / `origin/sampath`: `3addbb2` (synced; live Vercel production deploys from `main`) + local uncommitted changes logged below
+- `origin/feature/projector-and-host-ui`: `bd1abec` (merged into `sampath` via `0443f62` and `321449e`)
+- **Database migrations added after `2b27184` (ensure applied in filename order on target Supabase DB):**
   1. `supabase/migrations/20261204090000_chat_url_and_team_flags.sql`
   2. `supabase/migrations/20261204120000_strict_round_rubrics.sql`
+  3. `supabase/migrations/20261206090000_own_scores_when_hidden.sql`
+  4. `supabase/migrations/20261206120000_auto_submit_grace.sql`
+  5. `supabase/migrations/20261207120000_round_duration_on_open.sql`
+  6. `supabase/migrations/20261207150000_team_size_2_4.sql`
 
 ---
 
@@ -140,7 +142,12 @@
   - `npm run test:db` — 29/29 passed
   - `npm run test:e2e` — 25 passed, 0 failed, 1 skipped (optional staging-Supabase login test)
 
-### 2026-12-06 — Subagent Definition & Full-Stack Audit / Hardware, Network & UX Optimization
+### 2026-12-05 — Broadcast Projector Overhaul, Clock Calibration, and Onboarding Polish (`f3a8150`, `08a04f0`, `08cfdde`, `0443f62`, `bd1abec`)
+- **Projector Stage & Broadcast Sync (`src/components/Stage.tsx`, `src/pages/ProjectorControl.jsx`, `src/lib/projectorState.js`, `src/lib/projectorChannel.js`):** Overhauled the broadcast projector UI, added real-time `BroadcastChannel` sync, red-alert overlays, winner-reveal confetti fanfare (`public/sounds/gta-san-andreas-mission-complete-sound-hq.mp3`), and live timer controls (`computeTimerClock`, `resolveProjectorState`).
+- **Server Clock Calibration & Extensions (`src/lib/clock.js`, `src/pages/Rounds.jsx`):** Added `calibrateClock` / `serverNow` to neutralize browser clock skew against Supabase headers/events and added quick `+2m` / `+5m` round extension controls.
+- **Sign-In & Onboarding (`src/App.jsx`, `src/components/venom-button/`):** Restored direct participant onboarding and replaced the sign-in submit button with `VenomButton` (`bd1abec`).
+
+### 2026-12-06 — Subagent Definition, Full-Stack Audit (`51b2714`), Merge (`321449e`), and Production Hardening (`a4f7f30`)
 - **Subagent Prompt & Definition (`.agents/subagents/arena-code-tuner.md`):**
   - Created the `arena-code-tuner` subagent specification and reusable technical prompt focused on full-stack bug/logic remediation, GPU/CPU/memory optimization, network/Realtime resilience for 50–60 concurrent participants, and strict preservation of competition rules and database security boundaries.
 - **Bugs & Logic Fixed:**
@@ -157,8 +164,40 @@
   - **Serverless & Bundle Splitting (`api/_lib/core.js`, `vite.config.js`, `src/App.jsx`, `src/lib/forgeDraft.js`):** Parallelized `scoreRound` DB score writes with `Promise.all`; added `vite.config.js` `manualChunks` (`react-vendor`, `supabase`, `motion`, `acorn`) and lazy-loaded non-landing routes/modals + `ArtifactWorkbench`, reducing the initial JS entry chunk (`dist/assets/index-*.js`) to `93.27 kB` (`29.54 kB` gzip) with zero chunk warnings.
 - **Participant UX Improvements:**
   - Added debounced `localStorage` draft persistence (`pw-sub-draft-*`, `pw-sub-edit-*`) with a restore/discard banner and auto-clear on submit in `src/components/modals.jsx`, debounced `ForgePage` draft saves with `pagehide`/unmount flush, and aborted superseded `FileReader` reads in `src/components/ArtifactWorkbench.jsx`.
-- **Verification Results (all green after final edit):**
+- **Verification Results (after `51b2714`):**
   - `npm run build` — passed (`dist/assets/index-*.js` `93.27 kB` / `29.54 kB` gzip)
   - `npm run test:unit` — 67/67 passed (`tests/unit/rules.test.js`, `artifact.test.js`, `ai.test.js` updated)
   - `npm run test:db` — 29/29 passed
   - `npm run test:e2e` — 28 passed, 0 failed, 1 skipped (optional staging-Supabase login test; includes new draft-persistence test in `tests/e2e/demo.spec.js`)
+- **Feature Merge & Production Hardening (`321449e`, `a4f7f30`):**
+  - **SPA Routing (`vercel.json`):** Rewrites non-`/api/`, `/assets/`, `/sounds/` paths to `/index.html` so direct `/projector` and `/projector-control` navigations work on Vercel.
+  - **Hidden Leaderboard Own-Team Visibility (`supabase/migrations/20261206090000_own_scores_when_hidden.sql`, `src/pages/Leaderboard.jsx`):** When `leaderboard_visible = false`, staff still see all teams while students see only their own team's scores (other teams remain hidden); added host visibility toggle on `Leaderboard.jsx`.
+  - **Auto-Submit Grace Window (`supabase/migrations/20261206120000_auto_submit_grace.sql`, `src/lib/submissionDrafts.js`, `src/App.jsx`, `src/lib/api.js`, `src/lib/demoApi.js`):** Added `auto_submit_round` RPC (`trusted_auto_submit_rpc()`, 120s post-deadline grace window) and automatic client flush of live/saved/Round 2 chat/Round 3 Forge drafts when a round closes, plus a 2.5s host AI-judge grace window.
+  - **On-Demand HTML Blobs & Round 4 Twist Preset (`src/App.jsx`, `src/lib/api.js`, `src/components/modals.jsx`, `src/pages/Settings.jsx`, `src/data.js`, `src/pages/Rounds.jsx`):** Deferred `submissions.artifact_html` from routine sync (`includeHtml: false`), loading on demand via `getSubmissionHtml` / `loadFullBackup`; added `DEFAULT_ROUND_4_UPDATE` preset and host quick-release button in `RoundControls`; added `listPendingBatch` in `api/_lib/store.js`.
+  - **Lazy `VenomButton` & Motion Preferences (`src/App.jsx`, `src/components/venom-button/venom-button.tsx`):** Lazy-loaded `VenomButton` and wrapped root views in `<MotionConfig reducedMotion="user">`.
+
+### 2026-12-07 — Structured Vercel Server Logging (`3addbb2`)
+- **Serverless Structured Logs (`api/_lib/http.js`, `api/_lib/core.js`, `api/ai-score.js`, `api/ai-score-round.js`, `api/ai-test.js`, `api/guardrail-chat.js`):**
+  - Updated `jsonHandler` in `api/_lib/http.js` to emit structured JSON `[api]` logs with `requestId`, `route`, `status`, latency (`ms`), `callerId`, `callerRole`, sanitized request/result metadata (`summarizeMeta`), and capped stack traces on `500` errors without leaking tokens or secrets.
+  - Added structured server-side logs in `api/_lib/core.js` (`[ai-fallback]`, `[ai-score-round]`, `[ai-score]`, `[guardrail-chat]`) and explicit route tags across all 4 `/api/*.js` handlers, covered by a new test in `tests/unit/ai.test.js`.
+- **Verification Results:**
+  - `npm run test:unit` — 76/76 passed on `3addbb2` (`HEAD`).
+  - `npm run build` — passed (`dist/assets/index-CL_78UTl.js` `100.06 kB` / `31.77 kB` gzip; run against `a4f7f30`, prior to `api/`-only logging commit `3addbb2`).
+  - `npm run test:db` — 30/30 passed (PGlite RLS/trigger/RPC suite; run against `a4f7f30`, prior to `api/`-only logging commit `3addbb2`).
+
+### 2026-12-07 / 2026-12-08 — Auth Venom Buttons, Round Duration Sync, Team Size 2–4, and Overview/Rounds Fixes (uncommitted on `sampath`)
+- **Auth Submit `VenomButton` Parity (`src/App.jsx`, `src/components/venom-button/venom-button.tsx`, `tests/e2e/app.spec.js`):**
+  - Unified `AuthScreen` so `Sign in`, `Create account & register team`, and `Organizer / judge` (`Create account`) all use `<VenomButton>`.
+  - Attached `ResizeObserver` to `btn` unconditionally in `VenomButton` so the WebGL pill re-measures on label changes, and used `clamp(...)` font size/padding with `maxWidth: "calc(100% - 16px)"` so longer labels fit narrow viewports cleanly.
+- **Sync `duration_minutes` on Round Extension (`supabase/migrations/20261207120000_round_duration_on_open.sql`, `src/lib/demoApi.js`, `tests/db/rls.test.js`, `tests/e2e/demo.spec.js`):**
+  - Updated `host_update_round` and `demoApi.updateRound` so extending or setting a new deadline on an open round updates `rounds.duration_minutes`, keeping the **Minutes** inputs and round duration pills in sync.
+- **Team Size 2–4 Members (`supabase/migrations/20261207150000_team_size_2_4.sql`, `src/data.js`, `src/components/roster.jsx`, `src/lib/demoApi.js`, `tests/`):**
+  - Changed `EVENT_DEFAULTS` and `event_settings` defaults/5–5 rows to `team_min_size = 2`, `team_max_size = 4` (with `rosterRows` default `max = 4` and fixed-slot `RosterEditor` without add/remove buttons, accepting any 2–4 entered members with valid role caps); bumped demo storage key to `pw-demo-v6` with 4-member seeded teams and updated unit/DB/E2E/walkthrough tests.
+- **`Overview` & `Rounds` Bug Fixes (`src/pages/Overview.jsx`, `src/pages/Rounds.jsx`, `src/lib/demoApi.js`):**
+  - Sorted `StaffSummary` judging queue explicitly oldest-first by `created_at` (and `demoApi.loadAll().submissions` newest-first to match `api.js`), updated `MyTeam` post-close AI status hint via `isRoundClosed`, and fixed singular/plural member hint in `TeamDetails`.
+  - Sorted `RoundsPage` round list by `id` for the timing bar, formatted negative `bufferMinutes` as `"min over the event window"`, hardened whitespace `minutes` parsing in `RoundControls`, and kept Round 4 `TaskEditor` in sync when `!next.hasDraft`.
+- **Verification Results:**
+  - `npm run build` — passed
+  - `npm run test:unit` — 76/76 passed
+  - `npm run test:db` — 30/30 passed
+  - `npm run test:e2e` — 29 passed, 1 skipped (optional staging-Supabase test)

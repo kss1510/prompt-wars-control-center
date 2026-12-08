@@ -8,7 +8,7 @@ import { ArrowCounterClockwise, ChatCircleDots, Clock, FloppyDisk, Laptop, Megap
 
 export function RoundsPage({ctx}){
   const {d,isHost,isStaff}=ctx;
-  const live=d.rounds.length?d.rounds:ROUNDS;
+  const live=[...(d.rounds.length?d.rounds:ROUNDS)].sort((a,b)=>a.id-b.id);
   const now=useDeadlineTick(live);
   const t=eventTiming(d.settings,live);
   return <><PageHead eyebrow="Event design · Scoring" title="Rounds & scoring" desc={isStaff?'Official challenge descriptions, deliverables, AI platform rule and judge rubrics.':'Official challenge descriptions, deliverables and AI platform rule. Rubrics unlock after each round ends.'}/>
@@ -20,7 +20,7 @@ export function RoundsPage({ctx}){
           <span className="tag rounds-summary-pill">{t.challengeMinutes} / {t.windowMinutes} min</span>
         </div>
         <p className="rounds-summary-body">
-          <span className="rounds-timing-eq">{live.map(r=>r.duration_minutes??r.minutes).join(' + ')} = {t.challengeMinutes} challenge minutes</span> inside the {t.windowMinutes}-minute event window — <b>{t.bufferMinutes} min</b> buffer for briefings, transitions and judging.
+          <span className="rounds-timing-eq">{live.map(r=>r.duration_minutes??r.minutes).join(' + ')} = {t.challengeMinutes} challenge minutes</span> inside the {t.windowMinutes}-minute event window — {t.bufferMinutes>=0?<><b>{t.bufferMinutes} min</b> buffer for briefings, transitions and judging.</>:<><b>{Math.abs(t.bufferMinutes)} min over</b> the event window.</>}
         </p>
       </section>
       <section className="rounds-summary-card">
@@ -90,7 +90,7 @@ function RoundControls({ctx,round,brief}){
   useEffect(()=>{if(round?.duration_minutes) setMinutes(round.duration_minutes);},[round?.id,round?.duration_minutes]);
   if(!round) return null;
   const open=round.status==='open'&&(!round.closes_at||new Date(round.closes_at).getTime()>now);
-  const rawMinutes=minutes===''?NaN:Number(minutes);
+  const rawMinutes=String(minutes??'').trim()===''?NaN:Number(minutes);
   const parsedMinutes=Math.max(1,Math.min(120,Math.round(Number.isFinite(rawMinutes)?rawMinutes:(round?.duration_minutes||15))));
   const extendBy=delta=>{
     const remMs=open&&round.closes_at?Math.max(0,new Date(round.closes_at).getTime()-serverNow()):0;
@@ -156,6 +156,7 @@ function TaskEditor({ctx,roundId}){
     if(roundId!==4) return;
     const next=readR4Draft(brief);
     if(brief?.update_released_at&&brief?.update_text){ setUpdate(next.text); setDraftSaved(false); setIsPreset(false); }
+    else if(!next.hasDraft){ setUpdate(next.text); setDraftSaved(false); setIsPreset(next.isPreset); }
   },[roundId,brief?.update_released_at,brief?.update_text]);
   function changeUpdate(val){
     setUpdate(val);

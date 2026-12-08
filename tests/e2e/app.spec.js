@@ -14,11 +14,18 @@ test('renders the sign-in screen when there is no existing session', async ({ pa
 
 test('switches between sign-in and account creation forms', async ({ page }) => {
   await page.goto('/');
+  await expect(page.locator('.auth-venom-wrap canvas').first()).toBeVisible();
   await page.getByRole('button', { name: 'Create account', exact: true }).click();
   await expect(page.getByRole('heading', { name: 'Join Prompt Wars' })).toBeVisible();
   await expect(page.getByLabel('Full name')).toBeVisible();
   await expect(page.getByLabel('Email')).toBeVisible();
   await expect(page.getByLabel('Password')).toBeVisible();
+  await expect(page.locator('.auth-venom-wrap').getByRole('button', { name: 'Create account & register team' })).toBeVisible();
+  await expect(page.locator('.auth-venom-wrap canvas').first()).toBeVisible();
+
+  await page.getByRole('radio', { name: 'Organizer / judge' }).click();
+  await expect(page.locator('.auth-venom-wrap').getByRole('button', { name: 'Create account', exact: true })).toBeVisible();
+  await expect(page.locator('.auth-venom-wrap canvas').first()).toBeVisible();
 
   await page.getByRole('button', { name: 'Sign in', exact: true }).click();
   await expect(page.getByRole('heading', { name: 'Welcome back' })).toBeVisible();
@@ -35,7 +42,7 @@ async function fillMembers(scope, names, from = 1) {
   for (const [i, n] of names.entries()) await scope.getByLabel(`Member ${from + i} name`).fill(n);
 }
 
-test('sign-up registers a team of 5 with roles, checked before sending', async ({ page }) => {
+test('sign-up registers a team of 2–4 with roles, checked before sending', async ({ page }) => {
   await page.goto('/');
   await page.getByRole('button', { name: 'Create account', exact: true }).click();
   await expect(page.getByRole('radio', { name: 'Register a team' })).toHaveAttribute('aria-checked', 'true');
@@ -45,14 +52,14 @@ test('sign-up registers a team of 5 with roles, checked before sending', async (
   await page.getByLabel('Team name').fill('Prompt Pioneers');
   await expect(page.getByLabel('Member 1 name')).toHaveValue('Asha Rao');
   await expect(page.getByLabel('Member 1 role')).toHaveValue('Pilot');
-  await expect(page.getByText('Team size: 1 including you (needs 5–5)')).toBeVisible();
+  await expect(page.getByText('Team size: 1 including you (needs 2–4)')).toBeVisible();
   await page.getByRole('button', { name: 'Create account & register team' }).click();
-  await expect(page.getByRole('alert')).toContainText('Teams need 5 to 5 members including you (you entered 1)');
-  await fillMembers(page, ['Bilal', 'bilal', 'Dev', 'Esha'], 2);
+  await expect(page.getByRole('alert')).toContainText('Teams need 2 to 4 members including you (you entered 1)');
+  await fillMembers(page, ['Bilal', 'bilal', 'Dev'], 2);
   await page.getByRole('button', { name: 'Create account & register team' }).click();
   await expect(page.getByRole('alert')).toContainText('listed twice');
   await page.getByLabel('Member 3 name').fill('Chitra');
-  await expect(page.getByText('Team size: 5 including you (needs 5–5)')).toBeVisible();
+  await expect(page.getByText('Team size: 4 including you (needs 2–4)')).toBeVisible();
   await page.getByLabel('Member 2 role').selectOption('Pilot');
   await page.getByRole('button', { name: 'Create account & register team' }).click();
   await expect(page.getByRole('alert')).toContainText('one Pilot');

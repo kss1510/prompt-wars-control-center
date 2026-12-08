@@ -155,13 +155,13 @@ test('readiness checks flag missing fourth platform, unlocked teams and teams wi
   const failed = checks.filter(c => !c.ok).map(c => c.label);
   assert.ok(failed.includes('At least 4 approved AI platforms'));
   assert.ok(failed.includes('Teams finalized'));
-  const teams = [{ id: 1, name: 'Nova', member_names: ['A', 'B', 'C'] }, { id: 2, name: 'Orbit', member_names: ['D', 'E', 'F', 'G'] }];
+  const teams = [{ id: 1, name: 'Nova', member_names: ['A'] }, { id: 2, name: 'Orbit', member_names: ['D', 'E', 'F', 'G'] }];
   const ready = readinessChecks({ settings: EVENT_DEFAULTS, platforms, teams, memberships: [{ team_id: 1, user_id: 'u1' }],
     profiles: [{ id: 'u1', role: 'student' }, { id: 'j', role: 'judge' }], rounds: ROUNDS });
   const repCheck = ready.find(c => c.label === 'Every team has its representative account');
   assert.equal(repCheck.ok, false);
   assert.match(repCheck.detail, /Missing: Orbit/);
-  assert.ok(!ready.find(c => c.label === 'Every team has 5 members').ok, 'teams of 3–4 no longer meet the 5-member rule');
+  assert.ok(!ready.find(c => c.label === 'Every team has 2–4 members').ok, '1-member team does not meet the 2–4 member rule');
   const rangeReady = readinessChecks({ settings: { ...EVENT_DEFAULTS, team_min_size: 4, team_max_size: 5 }, platforms, teams, memberships: [{ team_id: 1, user_id: 'u1' }],
     profiles: [{ id: 'u1', role: 'student' }, { id: 'j', role: 'judge' }], rounds: ROUNDS });
   assert.ok(rangeReady.some(c => c.label === 'Every team has 4–5 members'));
@@ -195,9 +195,10 @@ test('self-registration validation mirrors the database: name, uniqueness and 3�
 
 test('team roles follow the approved proposal: Pilot, two Prompt Crafters, Debugger/Verifier, Strategist/Scribe', async () => {
   const { teamRolesError, rosterArrays, DEFAULT_ROLE_ORDER, teamRegistrationError } = await import('../../src/lib/rules.js');
+  const four = ['A', 'B', 'C', 'D'];
   const five = ['A', 'B', 'C', 'D', 'E'];
-  assert.equal(EVENT_DEFAULTS.team_min_size, 5);
-  assert.equal(EVENT_DEFAULTS.team_max_size, 5);
+  assert.equal(EVENT_DEFAULTS.team_min_size, 2);
+  assert.equal(EVENT_DEFAULTS.team_max_size, 4);
   assert.equal(teamRolesError(five, DEFAULT_ROLE_ORDER), null);
   assert.match(teamRolesError(five, DEFAULT_ROLE_ORDER.slice(0, 4)), /Choose a role for every team member/);
   assert.match(teamRolesError(five, ['Pilot', 'Pilot', 'Prompt Crafter', 'Debugger/Verifier', 'Strategist/Scribe']), /one Pilot/);
@@ -205,8 +206,12 @@ test('team roles follow the approved proposal: Pilot, two Prompt Crafters, Debug
   assert.equal(teamRolesError(five, [], { required: false }), null, 'host tools may leave roles out');
   assert.deepEqual(rosterArrays([{ name: ' Asha ', role: 'Pilot' }, { name: '', role: 'Prompt Crafter' }, { name: 'Bilal', role: 'Prompt Crafter' }]),
     { names: ['Asha', 'Bilal'], roles: ['Pilot', 'Prompt Crafter'] });
-  assert.match(teamRegistrationError({ teamName: 'Comet', names: five, roles: [], min: 5, max: 5 }), /Choose a role/);
-  assert.equal(teamRegistrationError({ teamName: 'Comet', names: five, roles: DEFAULT_ROLE_ORDER, min: 5, max: 5 }), null);
+  assert.match(teamRegistrationError({ teamName: 'Comet', names: four, roles: [], min: 2, max: 4 }), /Choose a role/);
+  assert.match(teamRegistrationError({ teamName: 'Comet', names: ['A'], roles: ['Pilot'], min: 2, max: 4 }), /need 2 to 4 members/);
+  assert.match(teamRegistrationError({ teamName: 'Comet', names: five, roles: DEFAULT_ROLE_ORDER, min: 2, max: 4 }), /at most 4 members/);
+  for (const n of [2, 3, 4]) {
+    assert.equal(teamRegistrationError({ teamName: 'Comet', names: four.slice(0, n), roles: DEFAULT_ROLE_ORDER.slice(0, n), min: 2, max: 4 }), null);
+  }
 });
 
 test('canViewRubric hides rubrics from teams until the round closes, while staff always see them', async () => {

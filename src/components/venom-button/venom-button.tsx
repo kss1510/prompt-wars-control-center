@@ -893,8 +893,8 @@ export function VenomButton({
       if (reduced) draw(performance.now());
     });
     ro.observe(stage);
-    // the still pill is not re-measured every frame, so redraw when the button itself changes size
-    if (reduced) ro.observe(btn);
+    // Re-measure whenever the button's label changes (e.g. Sign in <-> Create account) or under reduced motion.
+    ro.observe(btn);
     fit();
     let io: IntersectionObserver | null = null;
     const onVisibility = () => {
@@ -986,15 +986,18 @@ export function VenomButton({
           position: "relative",
           zIndex: 20,
           height: 56,
+          maxWidth: "calc(100% - 16px)",
           borderRadius: 9999,
           border: 0,
-          padding: "0 36px",
-          fontSize: 17,
+          padding: "0 clamp(18px, 5vw, 36px)",
+          fontSize: "clamp(13.5px, 3.6vw, 17px)",
           fontWeight: 700,
           letterSpacing: "-0.01em",
           color: "#f4f4f4",
           outline: "none",
           whiteSpace: "nowrap",
+          overflow: "hidden",
+          textOverflow: "ellipsis",
           opacity: disabled ? 0.65 : 1,
           background: fallback ? "linear-gradient(180deg,#1c1c1e 0%,#0a0a0a 42%,#020202 100%)" : "transparent",
           boxShadow: fallback ? "inset 0 1px 0 rgba(255,255,255,.14), inset 0 -1.5px 0 rgba(255,255,255,.22), 0 18px 28px -14px rgba(0,0,0,.55)" : "none",

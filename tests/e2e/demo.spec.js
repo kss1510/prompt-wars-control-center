@@ -64,7 +64,7 @@ test('students see participant navigation only', async ({ page }) => {
   }
   await expect(page.getByRole('heading', { name: 'Demo Team Nova' })).toBeVisible();
   // One account per team: teammates appear by name, and the account is the team's representative.
-  for (const name of ['Asha', 'Bilal', 'Chitra', 'Dev', 'Ira', 'Pilot']) await expect(page.locator('.member-chips')).toContainText(name);
+  for (const name of ['Asha', 'Bilal', 'Chitra', 'Dev', 'Pilot']) await expect(page.locator('.member-chips')).toContainText(name);
   await expect(page.getByText('representative', { exact: false }).first()).toBeVisible();
   await as(page, 'Jay (demo, unassigned)');
   await expect(page.getByRole('region', { name: 'Register your team' })).toBeVisible();
@@ -228,40 +228,37 @@ test('host team management: one representative account, member names and roles, 
   const dialog = page.getByRole('dialog', { name: 'Create team' });
   await dialog.getByLabel('Team name').fill('Demo Team Comet');
   await dialog.getByLabel(/Representative account/).selectOption({ label: 'Jay (demo, unassigned) — demo-unassigned@demo.local' });
-  await fillMembers(dialog, ['Jay', 'Kiran']);
+  await fillMembers(dialog, ['Jay']);
   await dialog.getByLabel('Member 1 role').selectOption('Pilot');
-  await dialog.getByLabel('Member 2 role').selectOption('Pilot');
-  await expect(dialog.getByRole('alert')).toContainText('one Pilot');
-  await expect(dialog.getByRole('button', { name: 'Create team' })).toBeDisabled();
-  await dialog.getByLabel('Member 2 role').selectOption('Prompt Crafter');
   await dialog.getByRole('button', { name: 'Create team' }).click();
   await expect(page.getByText('Team created.')).toBeVisible();
   const comet = page.getByTestId('team-Demo Team Comet');
-  await expect(comet).toContainText(/2\/5 members/i);
+  await expect(comet).toContainText(/1\/4 members/i);
   await expect(comet).toContainText('Pilot');
   await expect(comet).toContainText('demo-unassigned@demo.local');
   await expect(comet.getByLabel('Link representative account')).toHaveCount(0); // only one account per team
 
   await page.getByRole('button', { name: 'Create team' }).click();
   await dialog.getByLabel('Team name').fill('Demo Team Dawn');
-  await fillMembers(dialog, ['Ira', 'Jo', 'Kai', 'Lu', 'Mo']); // roles are optional for hosts
+  await fillMembers(dialog, ['Ira', 'Jo', 'Kai', 'Lu']); // roles are optional for hosts
   await dialog.getByRole('button', { name: 'Create team' }).click();
   await expect(page.getByText('Team created.')).toBeVisible();
 
   await page.getByRole('button', { name: 'Finalize teams' }).click();
   const alert = page.getByRole('alert');
-  await expect(alert).toContainText('Demo Team Comet has 2 members (needs 5)');
+  await expect(alert).toContainText('Demo Team Comet has 1 member (needs 2–4)');
   await expect(alert).toContainText('Demo Team Dawn has no representative account');
 
   await comet.getByRole('button', { name: 'Edit members' }).click();
-  await fillMembers(comet, ['Leela', 'Mira', 'Noor'], 3);
+  await fillMembers(comet, ['Kiran', 'Leela'], 2);
   await expect(comet.getByRole('alert')).toContainText('Choose a role for every team member');
-  await comet.getByLabel('Member 3 role').selectOption('Prompt Crafter');
-  await comet.getByLabel('Member 4 role').selectOption('Debugger/Verifier');
-  await comet.getByLabel('Member 5 role').selectOption('Strategist/Scribe');
+  await comet.getByLabel('Member 3 role').selectOption('Strategist/Scribe');
+  await comet.getByLabel('Member 2 role').selectOption('Pilot');
+  await expect(comet.getByRole('alert')).toContainText('one Pilot');
+  await comet.getByLabel('Member 2 role').selectOption('Prompt Crafter');
   await comet.getByRole('button', { name: 'Save members' }).click();
   await expect(page.getByText('Members saved.')).toBeVisible();
-  await expect(comet).toContainText(/5\/5 members/i);
+  await expect(comet).toContainText(/3\/4 members/i);
   await expect(comet).toContainText('Strategist/Scribe');
   const dawn = page.getByTestId('team-Demo Team Dawn');
   await dawn.getByLabel('Link representative account').selectOption({ label: 'Hari (demo, unassigned) — demo-unassigned-2@demo.local' });
@@ -283,18 +280,18 @@ test('roster import: one line per person, email only on the representative line'
   await nav(page, 'Teams');
   await page.getByRole('button', { name: 'Import roster' }).click();
   const dialog = page.getByRole('dialog', { name: 'Import roster' });
-  const rest = '\nDemo Team Comet,Kiran,\nDemo Team Comet,Leela,\nDemo Team Comet,Mira,\nDemo Team Comet,Noor,';
+  const rest = '\nDemo Team Comet,Kiran,\nDemo Team Comet,Leela,\nDemo Team Comet,Mira,';
   await dialog.getByLabel('Roster CSV').fill('team,name,email\nDemo Team Comet,Jay,nobody@demo.local' + rest);
   await dialog.getByRole('button', { name: 'Check roster' }).click();
   await expect(dialog).toContainText('No registered account with this email');
-  await expect(dialog.getByRole('button', { name: /Import 5 rows/ })).toBeDisabled();
+  await expect(dialog.getByRole('button', { name: /Import 4 rows/ })).toBeDisabled();
   await dialog.getByLabel('Roster CSV').fill('team,name,email\nDemo Team Comet,Jay,demo-unassigned@demo.local' + rest);
   await dialog.getByRole('button', { name: 'Check roster' }).click();
   await expect(dialog).toContainText('Representative (signs in and submits).');
-  await dialog.getByRole('button', { name: /Import 5 rows/ }).click();
+  await dialog.getByRole('button', { name: /Import 4 rows/ }).click();
   await expect(page.getByText('Roster imported.')).toBeVisible();
   const comet = page.getByTestId('team-Demo Team Comet');
-  await expect(comet).toContainText(/5\/5 members/i);
+  await expect(comet).toContainText(/4\/4 members/i);
   await expect(comet).toContainText('demo-unassigned@demo.local');
 });
 
@@ -428,31 +425,31 @@ test('a representative registers their own team, edits it, and registration clos
   const form = page.getByRole('region', { name: 'Register your team' });
   await expect(form).toBeVisible();
   await form.getByLabel('Team name').fill('Demo Team Nova');
-  await fillMembers(form, ['Jay', 'Kiran', 'Leela', 'Mira', 'Noor']);
-  await expect(form.getByLabel('Member 5 role')).toHaveValue('Strategist/Scribe'); // the proposal's roles are suggested
+  await fillMembers(form, ['Jay', 'Kiran', 'Leela']);
+  await expect(form.getByLabel('Member 3 role')).toHaveValue('Prompt Crafter'); // the proposal's roles are suggested
   await form.getByRole('button', { name: 'Register team' }).click();
   await expect(form.getByRole('alert')).toContainText('"Demo Team Nova" is already taken');
   await form.getByLabel('Team name').fill('Demo Team Comet');
   await form.getByRole('button', { name: 'Register team' }).click();
   await expect(page.getByText('Team registered. You are its representative.')).toBeVisible();
   await expect(page.getByRole('heading', { name: 'Demo Team Comet' })).toBeVisible();
-  for (const n of ['Jay', 'Kiran', 'Leela', 'Mira', 'Noor', 'Pilot', 'Prompt Crafter']) await expect(page.locator('.member-chips')).toContainText(n);
+  for (const n of ['Jay', 'Kiran', 'Leela', 'Pilot', 'Prompt Crafter']) await expect(page.locator('.member-chips')).toContainText(n);
 
-  // Swap two roles: Jay becomes Strategist/Scribe, Noor becomes Pilot.
+  // Swap two roles: Jay becomes Prompt Crafter (hits the 2-crafter cap), then Leela becomes Pilot.
   await page.getByRole('button', { name: 'Edit team details' }).click();
-  await page.getByLabel('Member 1 role').selectOption('Strategist/Scribe');
+  await page.getByLabel('Member 1 role').selectOption('Prompt Crafter');
   await page.getByRole('button', { name: 'Save team details' }).click();
-  await expect(page.getByRole('alert')).toContainText('one Strategist/Scribe');
-  await page.getByLabel('Member 5 role').selectOption('Pilot');
+  await expect(page.getByRole('alert')).toContainText('two Prompt Crafters');
+  await page.getByLabel('Member 3 role').selectOption('Pilot');
   await page.getByRole('button', { name: 'Save team details' }).click();
   await expect(page.getByText('Team details saved.')).toBeVisible();
-  await expect(page.locator('.chip', { hasText: 'Noor' })).toContainText('Pilot');
+  await expect(page.locator('.chip', { hasText: 'Leela' })).toContainText('Pilot');
 
   // Host sees the self-registered team with its representative, then finalizes.
   await as(page, 'Demo Host');
   await nav(page, 'Teams');
   const comet = page.getByTestId('team-Demo Team Comet');
-  await expect(comet).toContainText(/5\/5 members/i);
+  await expect(comet).toContainText(/3\/4 members/i);
   await expect(comet).toContainText('demo-unassigned@demo.local');
   await page.getByRole('button', { name: 'Finalize teams' }).click();
   await expect(page.getByText('Teams finalized.')).toBeVisible();
@@ -644,7 +641,7 @@ test('volunteers flag teams on Team monitor with reason, counter updates with ne
   await as(page, 'Jay (demo, unassigned)');
   const form = page.getByRole('region', { name: 'Register your team' });
   await form.getByLabel('Team name').fill('Demo Team Comet');
-  await fillMembers(form, ['Jay', 'Kiran', 'Leela', 'Mira', 'Noor']);
+  await fillMembers(form, ['Jay', 'Kiran', 'Leela', 'Mira']);
   await form.getByRole('button', { name: 'Register team' }).click();
   await expect(page.getByText('Team registered. You are its representative.')).toBeVisible();
 
@@ -838,6 +835,8 @@ test('extending Round 2 after close or expiry keeps submission, edit, and chatbo
   const r2Card = roundCard(page, 'Guardrail Challenge');
   await r2Card.getByRole('button', { name: '2m', exact: true }).click();
   await expect(page.getByText(/Round 2 extended to 15 minutes/)).toBeVisible();
+  await expect(r2Card.getByLabel('Round 2 minutes')).toHaveValue('15');
+  await expect(r2Card.locator('.rounds-stat-pill').first()).toHaveText('15 min');
 
   // Simulate Round 2 closing briefly, then Host extends / reopens it for 5 more minutes.
   await r2Card.getByRole('button', { name: 'Close now' }).click();
