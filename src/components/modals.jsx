@@ -1,6 +1,6 @@
 import React, { Suspense, lazy, useEffect, useMemo, useRef, useState } from 'react';
 import { RosterEditor, rosterRows, rosterArrays } from './roster.jsx';
-import { ROUNDS, SUBMISSION_FIELDS } from '../data';
+import { ROUNDS, SUBMISSION_FIELDS, roundFieldLabel, roundFieldPlaceholder } from '../data';
 import { canViewRubric, missingDeliverables, scoreError, isRoundAccepting, roundFor, parseRosterCsv, memberNamesError, teamRolesError, teamSizeLabel } from '../lib/rules';
 import { autoChecks } from '../lib/autoChecks';
 import { Field, Modal, RoundState, StatusBadge, fmtDate } from './ui';
@@ -108,11 +108,15 @@ export function SubmissionModal({ctx,roundId:initialRound,teamId:initialTeam,sub
     setForm(existing?{...existing}:{title:''});
   }
 
+  const task=ctx.briefFor(roundId);
   async function save(e){
     e.preventDefault();
     if(saving) return;
-    const issues=missingDeliverables(roundId,form);
+    const issues=missingDeliverables(roundId,form,task);
     if(!declared) issues.unshift(`Select your team's AI platform for Round ${roundId} before submitting.`);
+    if(typeof form.artifact_html==='string'&&form.artifact_html.length>300_000){
+      issues.push('HTML file exceeds the 300,000-character limit.');
+    }
     setProblems(issues);
     if(issues.length) return;
     const ok=existing
@@ -134,7 +138,6 @@ export function SubmissionModal({ctx,roundId:initialRound,teamId:initialTeam,sub
     skipFlushRef.current=false;
     setForm(f=>({...f,prompt_text:lines('user'),output_text:lines('bot')}));
   }
-  const task=ctx.briefFor(roundId);
   return <Modal title={existing?'Edit submission':'Submit team work'} close={close} wide><form onSubmit={save} noValidate>
     <div className="form-grid">
       <Field label="Team"><select value={teamId??''} disabled={!isHost||Boolean(existing)} onChange={e=>{const next=Number(e.target.value);flushBeforeSwitch();setTeamId(next);if(!existing)setForm({title:''});}}>{(isHost?d.teams:d.teams.filter(t=>t.id===ctx.myTeamId)).map(t=><option key={t.id} value={t.id}>{t.name}</option>)}</select></Field>
@@ -143,10 +146,10 @@ export function SubmissionModal({ctx,roundId:initialRound,teamId:initialTeam,sub
     <div className="round-brief"><div className="round-brief-head"><b>{round.name}</b><RoundState round={live}/></div><p>{round.desc}</p>
       {round.responsible&&<p className="hint"><Warning size={13} weight="duotone"/> {round.responsible}</p>}
       {round.localDemo&&<div className="alert info"><Laptop size={16} weight="duotone"/> <span><b>Local demo rule:</b> {round.localDemo}</span></div>}
-      <div className="rubric-label">Required deliverables</div><ul className="deliverables">{round.fields.filter(f=>f.required).map(f=><li key={f.key}>{f.label}</li>)}<li>A declared AI platform not used by your team in any other round</li></ul>
+      <div className="rubric-label">Required deliverables</div><ul className="deliverables">{round.fields.filter(f=>f.required).map(f=><li key={f.key}>{roundFieldLabel(f,task)}</li>)}<li>A declared AI platform not used by your team in any other round</li></ul>
       <div className="rubric-label">Judging · Max {round.max} points</div><p className="muted">{showRubric?round.criteria.map(c=>`${c.name} (${c.max})`).join(' · '):'Rubric criteria are hidden until this round ends.'}</p>
     </div>
-    {task?.brief&&<div className="task-box"><div className="rubric-label">Your task</div><p>{task.brief}</p>{roundId===4&&task.update_text&&<div className="update-box"><b>Surprise update:</b> {task.update_text}</div>}</div>}
+    {task?.brief&&<div className="task-box"><div className="rubric-label">Your task</div><p>{task.brief}</p>{roundId===4&&task.update_released_at&&task.update_text&&<div className="update-box"><b>Surprise update:</b> {task.update_text}</div>}</div>}
     <p className="hint"><CheckCircle size={13} weight="duotone"/> Your draft auto-saves in this browser and will auto-submit if time runs out.</p>
     {d.settings.ai_judging&&<p className="hint"><Robot size={13} weight="duotone"/> The AI judge scores every team together when the round closes. You can edit your submission until then.</p>}
     {restoredDraft&&<div className="alert info" role="status"><span>Unsaved draft restored from this browser.</span><button type="button" className="text-button" onClick={discardDraft}>Discard draft</button></div>}
@@ -156,8 +159,8 @@ export function SubmissionModal({ctx,roundId:initialRound,teamId:initialTeam,sub
     <p className="hint">The platform is what your team declares it used. The portal records and enforces the declaration; it cannot detect which AI tool was actually used.</p>
     <Field label="Submission title"><input maxLength="100" value={form.title||''} onChange={e=>set('title',e.target.value)} placeholder="e.g. Pomodoro timer v1"/></Field>
     {round.fields.map(f=>f.html
-      ?<div key={f.key} className="field"><span>{f.label}</span>{htmlLoading&&<small className="muted">Loading attached HTML…</small>}{!form[f.key]&&forgeDraftText&&<button type="button" className="button small" onClick={()=>set(f.key,forgeDraftText)}>Use my draft from the HTML checker</button>}<Suspense fallback={<div className="muted">Loading HTML checker…</div>}><ArtifactWorkbench value={form[f.key]||''} onChange={v=>set(f.key,v)} label="HTML file contents"/></Suspense></div>
-      :<Field key={f.key} label={`${f.label}${f.required?' *':''}`}>{f.long?<textarea value={form[f.key]||''} onChange={e=>set(f.key,e.target.value)} placeholder={f.placeholder}/>:<input value={form[f.key]||''} onChange={e=>set(f.key,e.target.value)} placeholder={f.placeholder}/>}</Field>)}
+      ?<div key={f.key} className="field"><span>{roundFieldLabel(f,task)}</span>{htmlLoading&&<small className="muted">Loading attached HTML…</small>}{!form[f.key]&&forgeDraftText&&<button type="button" className="button small" onClick={()=>set(f.key,forgeDraftText)}>Use my draft from the HTML checker</button>}<Suspense fallback={<div className="muted">Loading HTML checker…</div>}><ArtifactWorkbench value={form[f.key]||''} onChange={v=>set(f.key,v)} label=""/></Suspense></div>
+      :<Field key={f.key} label={`${roundFieldLabel(f,task)}${f.required?' *':''}`}>{f.long?<textarea value={form[f.key]||''} onChange={e=>set(f.key,e.target.value)} placeholder={roundFieldPlaceholder(f,task)}/>:<input value={form[f.key]||''} onChange={e=>set(f.key,e.target.value)} placeholder={roundFieldPlaceholder(f,task)}/>}</Field>)}
     {problems.length>0&&<div className="alert error" role="alert"><div><b>Please fix before submitting:</b><ul>{problems.map(p=><li key={p}>{p}</li>)}</ul></div></div>}
     <div className="modal-actions"><button type="button" className="button" onClick={close}>Cancel</button><button disabled={saving||!accepting||!teamId} className="button primary">{saving?'Saving…':existing?'Save changes':'Submit for review'}</button></div>
     {!teamId&&<p className="muted">You need an assigned team before submitting. Ask the event host.</p>}
@@ -219,7 +222,7 @@ export function ReviewModal({ctx,submissionId,close}){
     <AiJudgePanel ctx={ctx} s={s} round={round} current={current} byAi={byAi}/>
     {isStaff&&teamFlags.length>0&&<div className="alert error" aria-label="Volunteer flags"><Warning size={16} weight="duotone"/><div><b>{teamFlags.length} volunteer {teamFlags.length===1?'flag':'flags'} on {ctx.teamName(s.team_id)}</b><ul>{teamFlags.map(f=><li key={f.id}><b>{f.round_id?`R${f.round_id}`:'General'}:</b> {f.reason} <small className="muted">({ctx.personName(f.flagged_by)})</small></li>)}</ul></div></div>}
     {isStaff&&<AutoChecks facts={facts}/>}
-    <div className="submission-preview">{round.fields.filter(f=>s[f.key]&&!f.html).map(f=><React.Fragment key={f.key}><h4>{f.label.replace(' (optional)','')}</h4>{(f.url||f.key==='evidence_url')?<p><a href={s[f.key]} target="_blank" rel="noreferrer noopener">{s[f.key]}</a></p>:<p>{s[f.key]}</p>}</React.Fragment>)}</div>
+    <div className="submission-preview">{round.fields.filter(f=>s[f.key]&&!f.html).map(f=><React.Fragment key={f.key}><h4>{roundFieldLabel(f,brief,isStaff).replace(' (optional)','')}</h4>{(f.url||f.key==='evidence_url')?<p><a href={s[f.key]} target="_blank" rel="noreferrer noopener">{s[f.key]}</a></p>:<p>{s[f.key]}</p>}</React.Fragment>)}</div>
     {round.id===3&&(resolvedHtml===undefined&&api?.getSubmissionHtml
       ?<p className="muted">Loading attached HTML…</p>
       :(resolvedHtml?<div className="panel-inset"><h4>Submitted app</h4><Suspense fallback={<div className="muted">Loading HTML preview…</div>}><ArtifactWorkbench value={resolvedHtml} readOnly/></Suspense></div>:<p className="muted">No HTML file attached — verify the app at the team’s laptop.</p>))}
@@ -252,10 +255,10 @@ export function ReviewModal({ctx,submissionId,close}){
     {isHost&&<details className="host-tools"><summary>Host corrections (recorded in the audit log)</summary>
       <div className="form-grid"><Field label="Correct AI platform"><select value={fixPlatform} onChange={e=>setFixPlatform(e.target.value)}><option value="">Choose platform…</option>{d.platforms.map(p=><option key={p.id} value={p.id}>{p.name}</option>)}</select></Field><Field label="Reason"><input value={reason} onChange={e=>setReason(e.target.value)} placeholder="Why this correction is needed"/></Field></div>
       <div className="modal-actions">
-        <button className="button" disabled={saving||!fixPlatform} onClick={()=>act(()=>api.hostSetPlatform(s.team_id,s.round_id,Number(fixPlatform),reason),'AI platform corrected.')}>Apply platform correction</button>
+        <button className="button" disabled={saving||!fixPlatform||reason.trim().length<3} onClick={()=>act(()=>api.hostSetPlatform(s.team_id,s.round_id,Number(fixPlatform),reason),'AI platform corrected.')}>Apply platform correction</button>
         {s.status!=='Rejected'?<button className="button danger" disabled={saving||reason.trim().length<3} onClick={()=>window.confirm('Reject this submission? It will stop counting toward the leaderboard and the team may resubmit while the round is open.')&&act(()=>api.setStatus(s.id,'Rejected',reason.trim()),'Submission rejected.')}>Reject submission</button>
           :<button className="button" disabled={saving} onClick={()=>act(()=>api.setStatus(s.id,'Under review'),'Submission restored for review.')}>Restore submission</button>}
-      </div><small className="hint">Rejecting requires a reason (min. 3 characters).</small></details>}
+      </div><small className="hint">Platform corrections and rejections require a reason (min. 3 characters).</small></details>}
   </Modal>;
 }
 
@@ -295,7 +298,7 @@ export function ImportModal({ctx,close}){
     <Field label="Roster CSV"><textarea rows="8" value={text} onChange={e=>{setText(e.target.value);setReport(null);}} placeholder={'team,name,email\nPrompt Pioneers,Asha Rao,asha@gitam.in\nPrompt Pioneers,Bilal Khan,\nPrompt Pioneers,Chitra Iyer,'}/></Field>
     {parsed.errors.map(e=><p key={e} className="warn-text">{e}</p>)}
     {report&&<div className="table-wrap"><table><thead><tr><th>Line</th><th>Team</th><th>Name</th><th>Result</th></tr></thead><tbody>{report.rows.map((r,i)=><tr key={i}><td>{r.row??'—'}</td><td>{r.team}</td><td>{r.name||'—'}{r.email&&<small>{r.email}</small>}</td><td className={r.status==='error'?'warn-text':''}>{r.message}</td></tr>)}</tbody></table></div>}
-    <div className="modal-actions"><button className="button" onClick={close}>Cancel</button><button className="button" disabled={saving||!parsed.rows.length} onClick={()=>run(false)}>Check roster</button><button className="button primary" disabled={saving||!report?.ok} onClick={()=>run(true)}>Import {parsed.rows.length} rows</button></div>
+    <div className="modal-actions"><button className="button" onClick={close}>Cancel</button><button className="button" disabled={saving||!parsed.rows.length} onClick={()=>run(false)}>Check roster</button><button className="button primary" disabled={saving||!report?.ok} onClick={()=>run(true)}>Import {parsed.rows.length} row{parsed.rows.length===1?'':'s'}</button></div>
   </Modal>;
 }
 

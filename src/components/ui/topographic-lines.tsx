@@ -104,7 +104,6 @@ export function TopographicLines({
 
     const handleMove = (event: PointerEvent) => {
       const coords = readCoords(event);
-      if (!coords) return;
       const ptr = pointer.current;
       if (!ptr.hasPos) {
         ptr.smoothX = coords.x;
@@ -118,7 +117,6 @@ export function TopographicLines({
 
     const handleDown = (event: PointerEvent) => {
       const coords = readCoords(event);
-      if (!coords) return;
       const ptr = pointer.current;
       if (!ptr.hasPos) {
         ptr.smoothX = coords.x;
@@ -262,7 +260,8 @@ export function TopographicLines({
       // Batch all minor contours and all major contours into two Canvas2D stroke() passes.
       for (let pass = 0; pass < 2; pass++) {
         const wantMajor = pass === 1;
-        ctx.strokeStyle = lineColor || (wantMajor ? 'rgba(27, 27, 31, 0.66)' : 'rgba(27, 27, 31, 0.28)');
+        ctx.strokeStyle = lineColor || 'rgba(27, 27, 31, 1)';
+        ctx.globalAlpha = wantMajor ? 0.66 : 0.28;
         ctx.lineWidth = wantMajor ? 1.4 : 1;
         ctx.beginPath();
 
@@ -366,6 +365,7 @@ export function TopographicLines({
         }
         ctx.stroke();
       }
+      ctx.globalAlpha = 1;
     };
 
     const scheduleNext = () => {

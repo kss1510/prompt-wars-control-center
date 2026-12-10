@@ -394,7 +394,7 @@ export function createProjectorAudio() {
     try {
       const audio = new Audio(spec.src);
       audio.loop = spec.loop;
-      audio.preload = 'none';
+      audio.preload = key === 'fanfare' ? 'auto' : 'none';
       audio.volume = volume;
       audio.addEventListener('playing', () => {
         pendingFallback.delete(key);
@@ -498,7 +498,11 @@ export function createProjectorAudio() {
     preloadTracks(tracks = []) {
       if (typeof Audio !== 'function' || !Array.isArray(tracks)) return;
       for (const track of tracks) {
-        if (!track?.src || trackCache.has(track.src)) continue;
+        if (!track?.src) continue;
+        if (track.src === TRACKS.fanfare.src) {
+          getPlayer('fanfare')?.load?.();
+        }
+        if (trackCache.has(track.src)) continue;
         try {
           const audio = new Audio(track.src);
           audio.preload = 'auto';

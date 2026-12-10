@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { ROUNDS, MAX_TOTAL } from '../../src/data.js';
+import { ROUNDS, MAX_TOTAL, DEFAULT_ROUND_TASKS, roundFieldLabel, roundFieldPlaceholder } from '../../src/data.js';
 
 test('the four official rounds remain in order with their original maximums', () => {
   assert.deepEqual(ROUNDS.map(round => [round.id, round.name, round.max]), [
@@ -25,4 +25,28 @@ test('every round rubric adds up to its advertised maximum', () => {
         `${round.name}: ${criterion.name} should have a positive integer maximum`);
     }
   }
+});
+
+test('pre-round descriptions prepare teams without leaking the exact question specs', () => {
+  for (const round of ROUNDS) {
+    assert.doesNotMatch(round.desc, /R-A-I-N|CampusVault|SplitBook|Tech-Fest/i);
+    if (round.responsible) assert.doesNotMatch(round.responsible, /CampusVault/i);
+  }
+});
+
+test('Round 4 keeps the surprise update hidden until released', () => {
+  const r4 = ROUNDS.find(r => r.id === 4);
+  const leakPattern = /\b(?:surprise|twist|after the update|mid-round|update drops)\b/i;
+  assert.doesNotMatch(r4.desc, leakPattern);
+  assert.doesNotMatch(r4.deliverable, leakPattern);
+  assert.doesNotMatch(DEFAULT_ROUND_TASKS[4], leakPattern);
+  const revField = r4.fields.find(f => f.key === 'revised_plan');
+  for (const f of r4.fields) {
+    assert.doesNotMatch(roundFieldLabel(f, { round_id: 4, update_released_at: null, update_text: null }), leakPattern);
+    assert.doesNotMatch(roundFieldPlaceholder(f, { round_id: 4, update_released_at: null, update_text: null }), leakPattern);
+  }
+  assert.equal(
+    roundFieldLabel(revField, { round_id: 4, update_released_at: '2026-12-09T10:00:00Z', update_text: 'Power cut' }),
+    'Revised plan after the update'
+  );
 });

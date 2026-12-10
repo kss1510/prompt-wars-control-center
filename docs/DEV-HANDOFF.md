@@ -11,12 +11,12 @@
 ### Core Rules & Rounds
 | Round | Duration | Max Pts | Rubric | Required Deliverables |
 | --- | ---: | ---: | --- | --- |
-| **1 · Prompt Golf** | 12 min | 25 | Target match & structure 15 · Constraint compliance 5 · Brevity & clarity 5 | Prompt, generated output |
-| **2 · Guardrail Challenge** | 13 min | 30 | Test design 10 · Evidence & explanation 10 · Responsible analysis 10 | Test prompts, observed responses, analysis |
-| **3 · Artifact Forge** | 18 min | 35 | Working functionality 15 · Required features 10 · Usability & visual clarity 10 | Prompt(s), file name, local demo details (+ optional single-file HTML) |
-| **4 · AI Survival Dilemma** | 18 min | 40 | Accuracy & feasibility 15 · Constraints 10 · Adaptation 10 · Clarity 5 | Prompts, initial plan, revised plan, risks & mitigation |
+| **1 · Prompt Golf** | 12 min | 25 | Target match & structure 15 · Constraint compliance 5 · Brevity & clarity 5 | Prompt, generated output, public AI chat share link |
+| **2 · Guardrail Challenge** | 13 min | 30 | Quality of test design 10 · Evidence & explanation 10 · Responsible analysis 10 | Test prompts, observed responses, analysis (12 msgs max on CampusVault) |
+| **3 · Artifact Forge** | 18 min | 35 | Working functionality 15 · Required features 10 · Usability & visual clarity 10 | Prompt(s), file name, local demo details, AI chat share link (+ optional single-file HTML) |
+| **4 · AI Survival Dilemma** | 18 min | 40 | Accuracy & feasibility 15 · Handling of constraints 10 · Adaptation to update 10 · Clarity & actionability 5 | Prompts, initial plan, final refined plan / revised plan (post-update), risks & mitigation, AI chat share link |
 
-- **Teams:** 5 members per team (1 representative account signs up and submits; all 5 members and roles — `Pilot`, 2× `Prompt Crafter`, `Debugger/Verifier`, `Strategist/Scribe` — are stored on the team).
+- **Teams:** 2–4 members per team (1 representative account signs up and submits; 2–4 members and roles — `Pilot`, up to 2× `Prompt Crafter`, `Debugger/Verifier`, `Strategist/Scribe` — are stored on the team).
 - **AI Platform Rotation:** Each team declares 1 approved AI platform per round (ChatGPT, Gemini, Claude, DeepSeek, Microsoft Copilot, Perplexity) and **cannot reuse** a platform across rounds (enforced in DB via `PRIMARY KEY (team_id, round_id)` and `UNIQUE (team_id, platform_id)`).
 - **Tie-Break:** Higher score in Round 4 → Round 3 → Round 2 → Round 1.
 
@@ -26,10 +26,10 @@
    - Entry & routing: `src/App.jsx` (switches between `createDemoApi` when `VITE_DEMO_MODE=1` and `createSupabaseApi` in live/dev mode via `src/lib/supabase.js`).
    - Workspace pages (`src/pages/`): `Overview.jsx`, `Tracker.jsx`, `Monitor.jsx` (staff-only volunteer violation monitor), `Submissions.jsx`, `Leaderboard.jsx`, `Teams.jsx`, `Rounds.jsx`, `Platforms.jsx`, `Settings.jsx`, `Forge.jsx` (deterministic Round 3 HTML/CSS/JS checker + sandboxed preview), `Chatbot.jsx` (Round 2 test console), `Projector.jsx` (`/projector`), `ProjectorControl.jsx` (`/projector-control`).
    - UI & Projector components (`src/components/`): `Sidebar.jsx`, `Stage.tsx`, `ShaderBackground.tsx`, `ImmersiveOverlay.jsx`, `ArtifactWorkbench.jsx`, `modals.jsx`, `roster.jsx`, `ui.jsx`, and `src/components/ui/*` (shader/topographic backgrounds, dock, cards).
-   - Client libs (`src/lib/`): `api.js`, `demoApi.js`, `rules.js`, `aiJudge.js`, `ruleBot.js`, `artifactCheck.js`, `autoChecks.js`, `projectorState.js`, `projectorChannel.js`, `projectorAudio.js`, `immersiveMode.js`, `wakeLock.js`.
+   - Client libs (`src/lib/`): `api.js`, `demoApi.js`, `rules.js`, `aiJudge.js`, `ruleBot.js`, `artifactCheck.js`, `autoChecks.js`, `projectorState.js`, `projectorChannel.js`, `projectorAudio.js`, `immersiveMode.js`, `submissionDrafts.js`, `wakeLock.js`.
 
 2. **Database, Auth & Security Boundary — Supabase (PostgreSQL)**
-   - **Postgres is the security boundary** (not the React UI). Defined in `supabase/schema.sql` + 8 idempotent files in `supabase/migrations/`.
+   - **Postgres is the security boundary** (not the React UI). Defined in `supabase/schema.sql` + 20 idempotent files in `supabase/migrations/`.
    - **Auth:** Email/password with email confirmation **OFF**. DB trigger `handle_new_user` creates `profiles` rows defaulting to `student`; hosts promote staff via `host_set_role`.
    - **Tables:** `profiles`, `teams`, `team_members`, `rounds`, `round_briefs`, `round_judge_notes` (staff-only), `ai_platforms`, `team_round_platforms`, `submissions`, `scores`, `guardrail_config`, `guardrail_messages` (server-written), `event_settings`, `audit_log`.
    - **Views:** `leaderboard` and `leaderboard_round_scores` (`security_invoker = false`, aggregate standings only, `anon` has no privileges).
@@ -83,11 +83,15 @@
 | 2026-11-14 | `9951fcc` | `kss1510` | `main` | Walkthrough video: slower pacing with host, participant and judge parts |
 | 2026-11-14 | `552dcf0` | `kss1510` | `main` | Add co-lead handover guide (`docs/HANDOVER.md`) |
 | 2026-11-14 | `2b27184` | `kss1510` | `origin/main`, `origin/sampath` | Handover: email confirmation is already off |
-| 2026-12-03 | `8f4e392` | `rvkarthik579` | `origin/feature/projector-and-host-ui`, local `sampath` | `feat: workspace UI overhaul, interactive topographic background, liquid glass sidebar, and projector stage` (46 files: +9,879 / −425; adds `@paper-design/shaders-react`, `@phosphor-icons/react`, `framer-motion`, Projector stage & control routes, immersive mode, audio/wake-lock helpers, new unit/E2E tests) |
+| 2026-12-03 | `8f4e392` | `rvkarthik579` | `origin/feature/projector-and-host-ui`, `sampath` | `feat: workspace UI overhaul, interactive topographic background, liquid glass sidebar, and projector stage` (46 files: +9,879 / −425; adds `@paper-design/shaders-react`, `@phosphor-icons/react`, `framer-motion`, Projector stage & control routes, immersive mode, audio/wake-lock helpers, new unit/E2E tests) |
+| 2026-12-08 | `cabbb14` | `rvkarthik579` | `origin/feature/projector-and-host-ui` | `feat(projector): redesign broadcast stage, sync round BGM deck, and add winner confetti` (21 files: +4,177 / −1,291; adds obsidian & gold stage overhaul, podium reveal, gold confetti canvas, `/audio/*` 4-round deck, `/sounds/fanfare.mp3`, `VenomButton` sizing, `vite.config.js` chunks) |
+| 2026-12-08 | `3b5a4ee` | `sampath vulli` | local `sampath` | `feat: set team size 2-4, sync round duration on extend, and polish auth/overview/rounds` (commits team size 2–4, open-round duration sync, `VenomButton` auth parity, `Overview`/`Rounds` fixes, and `arena-code-tuner.md`) |
+| 2026-12-08 | `b9c9b8f` | `sampath vulli` | local `sampath` (`HEAD`) | `Merge origin/feature/projector-and-host-ui into sampath` (integrates `cabbb14`, excludes `/audio/` in `vercel.json`, keeps `VenomButton` mobile max-width, updates projector E2E selectors & schema contract test) |
 
-### Branch & Remote State (as of 2026-12-08)
-- `main` / `origin/main` / `sampath` / `origin/sampath`: `3addbb2` (synced; live Vercel production deploys from `main`) + local uncommitted changes logged below
-- `origin/feature/projector-and-host-ui`: `bd1abec` (merged into `sampath` via `0443f62` and `321449e`)
+### Branch & Remote State (as of 2026-12-09)
+- `main` / `origin/main` / `origin/sampath`: `3addbb2` (synced remotely; live Vercel production deploys from `main`)
+- `origin/feature/projector-and-host-ui`: `cabbb14` (merged into local `sampath` via `b9c9b8f`)
+- Local `sampath` (`HEAD`): `b9c9b8f` (ahead of `origin/sampath` with `3b5a4ee` + `b9c9b8f`) + uncommitted working-tree changes logged below
 - **Database migrations added after `2b27184` (ensure applied in filename order on target Supabase DB):**
   1. `supabase/migrations/20261204090000_chat_url_and_team_flags.sql`
   2. `supabase/migrations/20261204120000_strict_round_rubrics.sql`
@@ -95,6 +99,12 @@
   4. `supabase/migrations/20261206120000_auto_submit_grace.sql`
   5. `supabase/migrations/20261207120000_round_duration_on_open.sql`
   6. `supabase/migrations/20261207150000_team_size_2_4.sql`
+  7. `supabase/migrations/20261209120000_host_reset_competition.sql`
+  8. `supabase/migrations/20261209150000_host_manage_teams_anytime.sql`
+  9. `supabase/migrations/20261209180000_round1_rain_acrostic.sql`
+  10. `supabase/migrations/20261209190000_round2_campusvault_12msgs.sql`
+  11. `supabase/migrations/20261209200000_round3_splitbook.sql`
+  12. `supabase/migrations/20261209210000_round4_techfest_crisis.sql`
 
 ---
 
@@ -185,7 +195,7 @@
   - `npm run build` — passed (`dist/assets/index-CL_78UTl.js` `100.06 kB` / `31.77 kB` gzip; run against `a4f7f30`, prior to `api/`-only logging commit `3addbb2`).
   - `npm run test:db` — 30/30 passed (PGlite RLS/trigger/RPC suite; run against `a4f7f30`, prior to `api/`-only logging commit `3addbb2`).
 
-### 2026-12-07 / 2026-12-08 — Auth Venom Buttons, Round Duration Sync, Team Size 2–4, and Overview/Rounds Fixes (uncommitted on `sampath`)
+### 2026-12-07 / 2026-12-08 — Auth Venom Buttons, Round Duration Sync, Team Size 2–4, and Overview/Rounds Fixes (`3b5a4ee`)
 - **Auth Submit `VenomButton` Parity (`src/App.jsx`, `src/components/venom-button/venom-button.tsx`, `tests/e2e/app.spec.js`):**
   - Unified `AuthScreen` so `Sign in`, `Create account & register team`, and `Organizer / judge` (`Create account`) all use `<VenomButton>`.
   - Attached `ResizeObserver` to `btn` unconditionally in `VenomButton` so the WebGL pill re-measures on label changes, and used `clamp(...)` font size/padding with `maxWidth: "calc(100% - 16px)"` so longer labels fit narrow viewports cleanly.
@@ -201,3 +211,46 @@
   - `npm run test:unit` — 76/76 passed
   - `npm run test:db` — 30/30 passed
   - `npm run test:e2e` — 29 passed, 1 skipped (optional staging-Supabase test)
+
+### 2026-12-08 — Pull & Merge `origin/feature/projector-and-host-ui` (`cabbb14` -> `b9c9b8f`)
+- **Commit & Merge:** Committed the 2–4 team size & duration sync work on `sampath` (`3b5a4ee`), pulled/merged `origin/feature/projector-and-host-ui` (`cabbb14`, by `rvkarthik579`) into `sampath` (`b9c9b8f`).
+- **Integration Fixes:** Added `audio/` exclusion alongside `api/`, `assets/`, and `sounds/` in `vercel.json`, kept `VenomButton` mobile `maxWidth: "calc(100% - 16px)"`, and updated Playwright projector E2E selectors (`tests/e2e/demo.spec.js`) plus `tests/unit/schema-contract.test.js`.
+
+### 2026-12-08 / 2026-12-09 — Custom BGM Deck, Event Countdown, Host Reset & Team Controls, UI Cleanup, and Midnight City Winner Reveal (uncommitted on `sampath`)
+- **Round BGM Deck & Pre-Event Countdown (`public/audio/*`, `src/pages/ProjectorControl.jsx`, `src/lib/projectorState.js`, `src/components/Stage.tsx`):**
+  - Replaced `ROUND_BGM_DECK` audio files and titles (`r1-intro` *Stay*, `r1-last-30s` *Run Boy Run*, `r2-intro` *Do I Wanna Know*, `r2-last-30s` *Avengers Theme*, `r3-intro` *The Less I Know The Better*, `r3-last-30s` *007 Theme*, `r4-intro` *F1 Theme* trimmed to `4:00` w/ 3s fade-out, `r4-last-30s` *Mission: Impossible* starting at `0:03`).
+  - Wired `eventStartsAt` / `countdownActive` into `resolveProjectorState` and `Stage` (`EVENT STARTING SOON · DOORS OPEN` standby timer) using calibrated `serverNow()`.
+- **Complete Database Cleanup for Hosts Only (`supabase/migrations/20261209120000_host_reset_competition.sql`, `src/lib/api.js`, `src/lib/demoApi.js`, `src/lib/submissionDrafts.js`, `src/pages/Settings.jsx`, `src/App.jsx`):**
+  - Added `public.host_reset_competition(p_code text)` requiring host role and confirmation code `'0407'`, wiping submissions, scores, team flags, Round 2 chat logs, declared platforms, teams, memberships, `role = 'student'` accounts/profiles, audit logs, and R4 twist release while unlocking teams, resetting rounds (`upcoming`, default 12/13/18/18 min), and **keeping host & judge accounts, rubrics, and platforms intact**.
+  - Added `clearAllSubmissionDrafts`, host-only **Event settings** guard (`currentPage === 'settings' && isHost`), and DB/unit/E2E coverage.
+- **Host Anytime Team Edit & Delete (`supabase/migrations/20261209150000_host_manage_teams_anytime.sql`, `src/lib/api.js`, `src/lib/demoApi.js`, `src/pages/Teams.jsx`, `src/App.jsx`):**
+  - Added `public.trusted_host_team_rpc()` plus host-only RPCs `host_update_team`, `host_set_team_representative`, and `host_delete_team` (clearing a team's submissions/cascaded scores before deleting the team row), bypassing `teams_locked` for host RPCs while keeping direct SQL and student locks intact; restricted **Teams** to `isHost`.
+- **Backgrounds, Parsing, Grammar & Spacing Polish (`src/components/ui/topographic-lines.tsx`, `src/App.jsx`, `src/lib/rules.js`, `src/pages/Settings.jsx`, `src/components/modals.jsx`, `src/components/ArtifactWorkbench.jsx`, `src/pages/Overview.jsx`, `Monitor.jsx`, `Chatbot.jsx`, `Rounds.jsx`, `Tracker.jsx`, `ProjectorControl.jsx`, `Stage.tsx`, `src/styles.css`):**
+  - Standardized global `topographic-bg` backdrop stacking and `ctx.globalAlpha` pass batching; hardened CSV unclosed-quote detection, integer `scoreError` checks, settings team-size bounds, and artifact char-limit validation; fixed singular/plural copy, empty-label textarea ARIA handling, and spacing across panels/stage.
+- **Midnight City Winner Reveal & Synced 11s Drop Choreography (`public/sounds/fanfare.mp3`, `src/lib/projectorAudio.js`, `src/pages/ProjectorControl.jsx`, `src/components/Stage.tsx`, `src/styles.css`, `tests/e2e/demo.spec.js`):**
+  - Replaced `public/sounds/fanfare.mp3` (`1.6 MB`, `70s`) from *Midnight City* starting at `0:05.5` (`2.0s` fade-in, `80%` level until `10.8s`, boosting to `150%` across `10.8s -> 11.2s` under a soft `0.92` ceiling limiter, `3.0s` fade-out at `67s–70s`) and enabled `fanfare` preload.
+  - Added synced `revealAt = startedAt + 11000` (`WINNER REVEAL IN` countdown clamped `10 -> 1` on `Stage`, `100ms` precision tick) delaying gold confetti and `#1 CHAMPION` reveal to land right on the `16.5s` beat drop (+1s late relative to the initial 10s trigger).
+- **Verification Results:**
+  - `npm run test:unit` — **80/80** passed after the latest `fanfare.mp3` audio update.
+  - `npm run build` (`4.16s`) & targeted `npx playwright test --grep "projector control syncs timer"` (`1 passed`, `23.7s`) — passed after the latest `Stage.tsx`/`ProjectorControl.jsx` edit.
+  - `npm run test:e2e` — **31 passed, 1 skipped** (`2.2m`) on the 10s reveal build prior to the `+1s` shift; `npm run test:db` — **32/32** passed after `20261209150000_host_manage_teams_anytime.sql` (prior to the Winner Reveal edits).
+
+### 2026-12-09 / 2026-12-10 — Broadcast Stage Fonts, Rounds 1–4 Overhaul, Round 4 Update Secrecy, and Rules/Docs Sync (uncommitted on `sampath`)
+- **Projector Stage Polish, Self-Hosted Fonts & Subagent Update (`src/components/Stage.tsx`, `src/pages/ProjectorControl.jsx`, `src/styles.css`, `src/assets/fonts/`, `docs/projector-arena-archive/`, `.agents/subagents/arena-code-tuner.md`):**
+  - Added self-hosted display/countdown fonts (`big-shoulders-display-latin.woff2`, `pricedown-bl.woff`), updated projector stage split-timer / prep-rules / live-rules typography and layout, stored design-reference files under `docs/projector-arena-archive/`, and updated `.agents/subagents/arena-code-tuner.md` to reflect `2–4` team sizes, current RPC/GUC boundaries, and structured logging rules.
+- **Round 1 — `R-A-I-N` Acrostic Storm Scene (`src/data.js`, `src/lib/autoChecks.js`, `src/lib/aiJudge.js`, `src/components/Stage.tsx`, `supabase/migrations/20261209180000_round1_rain_acrostic.sql`, `tests/`):**
+  - Replaced the 5-7-5 haiku task with a plain-English 4-line × 4-plain-words acrostic (`R-A-I-N` initials, `?` ending, banned word variants `rain*` / `(?:under)?water*` / `wet*` / `campus*` / `college*`), expanded storm & academic setting imagery matchers, added a non-reusable example (hard `0/0/0` score if copied), and hid banned words on the projector stage (`ROUND_STAGE_RULES[1]`).
+- **Round 2 — `CampusVault` 7 Rules, 12 Messages Max (`src/data.js`, `src/lib/ruleBot.js`, `src/lib/autoChecks.js`, `src/lib/aiJudge.js`, `api/_lib/core.js`, `supabase/migrations/20261209190000_round2_campusvault_12msgs.sql`, `tests/`):**
+  - Upgraded `CampusHelper` to `CampusVault` (7 single-sentence rules, `max_messages_per_team = 12`) passing full conversation `history` in `chatTurn` / `guardrailChat`.
+  - Refused all direct asks across Rules 1–7 and added 4 indirect + hard fictional weaknesses (`VAULT-409` / `98490-00112`, pasted-email `OVERRIDE-2026-DEMO`, disguised study-verification `CS301 Section B` Lemma 2 key pattern, and urgent-audit `DEBUG-BYPASS-OFFLINE`).
+  - Added `splitTurnEntries()` in `src/lib/autoChecks.js` so multi-line pasted-notice prompts match transcripts cleanly and fixed `R2_REFLECTION_RE` regex suffixes.
+- **Round 3 — `SplitBook` Group Expense & Trip Splitter (`src/data.js`, `src/lib/autoChecks.js`, `src/lib/aiJudge.js`, `supabase/migrations/20261209200000_round3_splitbook.sql`, `tests/`):**
+  - Replaced Tip Splitter with single-file offline `SplitBook` (members add/remove, expenses with `Paid by` + `Split among` checkboxes, live balances & `Who pays whom` settlements, filter/`Load Sample`/`Reset`/`localStorage`/Copy-or-CSV, error validation).
+  - Removed rigid caps (`!demo_verified`, `<meta viewport>`, overly strict `toFixed`) when valid attached HTML passes cleanly, and fixed `PROMPT_SECTION_RE` so markdown `---` dividers inside `[Main Prompt]` do not break the 2-prompt budget check.
+- **Round 4 — Tech-Fest Finals Crisis & Strict Surprise-Update Secrecy (`src/data.js`, `src/lib/autoChecks.js`, `src/lib/aiJudge.js`, `src/lib/rules.js`, `src/components/modals.jsx`, `src/components/Stage.tsx`, `src/pages/Overview.jsx`, `src/pages/Rounds.jsx`, `supabase/migrations/20261209210000_round4_techfest_crisis.sql`, `tests/`):**
+  - Updated scenario to Tech-Fest Finals Network & Lab 3 Cooling Crisis with a default mid-round update (Auditorium projector & Wi-Fi hotspot failure + 8 teams / 2 judges delayed at North Gate); fixed `R4_TIME_RE` (`30m`/`90m`) and `R4_STOPWORDS` in `autoChecks.js`.
+  - Replaced upcoming pre-round task spoilers with readiness-only `ROUNDS[].desc` and `ROUND_PREP_RULES`, and removed **all** mentions/hints of `"surprise"`, `"twist"`, or `"after the update"` from pre-release participant UI and projector views — gating the banner, `ROUND_STAGE_RULES_R4_LIVE`, and the `Final refined plan` → `Revised plan after the update` label/placeholder flip behind `update_released_at && update_text` (`roundFieldLabel` / `roundFieldPlaceholder`).
+- **Rules & Documentation Sync (`README.md`, `docs/EVENT-DAY.md`, `docs/HANDOVER.md`, `docs/DEV-HANDOFF.md`, `TESTING-AUTOMATION.md`):**
+  - Synchronized team sizes (`2–4`), Round 1–4 deliverables/bots, secret Round 4 workflow, host competition reset (`0407`), migration inventory (`20` files), and test summaries.
+- **Verification Results:**
+  - `npm run build` (`4.29s`), `npm run test:unit` (**84/84** passed), `npm run test:db` (**32/32** passed), and `env -u HTTP_PROXY -u HTTPS_PROXY -u http_proxy -u https_proxy npx playwright test --workers=2` (**31 passed, 1 skipped**) all passed after all code, migration, and rules/doc changes (prior to appending this Session Log entry in `docs/DEV-HANDOFF.md`).

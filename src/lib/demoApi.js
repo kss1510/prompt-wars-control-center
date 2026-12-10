@@ -4,6 +4,7 @@
 import { ROUNDS, EVENT_DEFAULTS, SUBMISSION_FIELDS, DEFAULT_ROUND_TASKS, DEFAULT_JUDGE_NOTES, DEFAULT_CHATBOT } from '../data.js';
 import { simulateJudge, simulateChatbot } from './aiJudge.js';
 import { missingDeliverables, platformChoiceError, scoreError, isRoundAccepting, isRoundClosed, teamSizeIssues, teamsWithoutRepresentative, normalizeNames, memberNamesError, teamRegistrationError, teamRolesError, roundFor } from './rules.js';
+import { clearAllSubmissionDrafts } from './submissionDrafts.js';
 
 const KEY = 'pw-demo-v6'; // v6: teams of 2-4 with roles (v5: teams of 5)
 const SESSION_KEY = 'pw-demo-v6-session';
@@ -117,17 +118,35 @@ export function createDemoApi(storage = globalThis.localStorage) {
       db = seed();
       try {
         storage?.removeItem?.(SESSION_KEY);
-        storage?.removeItem?.('pw-forge-draft');
-        if (typeof storage?.length === 'number' && typeof storage?.key === 'function') {
-          const keys = [];
-          for (let i = 0; i < storage.length; i++) {
-            const k = storage.key(i);
-            if (k && k.startsWith('pw-sub-')) keys.push(k);
-          }
-          for (const k of keys) storage.removeItem(k);
-        }
+        clearAllSubmissionDrafts(storage);
       } catch { /* ignore */ }
       save();
+    },
+    async resetCompetition(code) {
+      syncDb();
+      need(isHost(), 'Only the event host can reset the competition.');
+      need(String(code ?? '').trim() === '0407', 'Invalid confirmation code.');
+      const submissions_deleted = db.submissions.length;
+      const teams_deleted = db.teams.length;
+      const students_deleted = db.profiles.filter(p => p.role === 'student').length;
+      db.submissions = [];
+      db.scores = [];
+      db.teamFlags = [];
+      db.chatMessages = [];
+      db.selections = [];
+      db.memberships = [];
+      db.teams = [];
+      db.profiles = db.profiles.filter(p => p.role !== 'student');
+      db.audit = [];
+      db.rounds = db.rounds.map(r => {
+        const def = ROUNDS.find(x => x.id === r.id);
+        return { ...r, status: 'upcoming', opens_at: null, closes_at: null, duration_minutes: def?.minutes ?? r.duration_minutes };
+      });
+      db.briefs = db.briefs.map(b => (b.round_id === 4 ? { ...b, update_released_at: null } : b));
+      db.settings = { ...db.settings, teams_locked: false, leaderboard_visible: true };
+      clearAllSubmissionDrafts(storage);
+      save();
+      return { submissions_deleted, teams_deleted, students_deleted };
     },
     auth: {
       getSession: async () => session,
@@ -427,7 +446,6 @@ export function createDemoApi(storage = globalThis.localStorage) {
     async setMemberNames(id, memberNames, memberRoles = []) {
       syncDb();
       need(isHost(), 'Only a host can manage teams.');
-      need(!db.settings.teams_locked, 'Teams are finalized. Unlock teams before changing members.');
       const paired = (memberNames || []).map((n, i) => [String(n || '').trim().slice(0, 80), String(memberRoles?.[i] || '').trim()]).filter(([n]) => n);
       const names = paired.map(([n]) => n);
       const rawRoles = paired.map(([, r]) => r);
@@ -443,11 +461,17 @@ export function createDemoApi(storage = globalThis.localStorage) {
     async deleteTeam(id) {
       syncDb();
       need(isHost(), 'Only a host can manage teams.');
-      need(!db.settings.teams_locked, 'Teams are finalized. Unlock teams before creating or deleting a team.');
-      need(!db.submissions.some(s => s.team_id === id), 'This team has submissions and cannot be deleted.');
-      db.teams = db.teams.filter(t => t.id !== id);
+      const t = db.teams.find(x => x.id === id);
+      need(t, 'Team not found.');
+      const subIds = new Set(db.submissions.filter(s => s.team_id === id).map(s => s.id));
+      db.scores = db.scores.filter(sc => !subIds.has(sc.submission_id));
+      db.submissions = db.submissions.filter(s => s.team_id !== id);
+      db.teamFlags = (db.teamFlags || []).filter(f => f.team_id !== id);
+      db.chatMessages = (db.chatMessages || []).filter(m => m.team_id !== id);
+      db.teams = db.teams.filter(x => x.id !== id);
       db.memberships = db.memberships.filter(m => m.team_id !== id);
       db.selections = db.selections.filter(s => s.team_id !== id);
+      audit('teams', 'DELETE', { ...t }, null);
       save();
     },
     async registerTeam(teamName, memberNames, memberRoles = []) {
@@ -487,7 +511,6 @@ export function createDemoApi(storage = globalThis.localStorage) {
     /** Link the team's single representative account. */
     async addMember(teamId, userId) {
       need(isHost(), 'Only a host can change team membership.');
-      need(!db.settings.teams_locked, 'Teams are finalized. A host must unlock teams before changing membership.');
       need(db.profiles.find(p => p.id === userId)?.role === 'student', 'Only student accounts can be team members.');
       need(!db.memberships.some(m => m.user_id === userId), 'That account already represents a team.');
       need(!db.memberships.some(m => m.team_id === teamId), 'This team already has its representative account. Remove it first to assign a different one.');
@@ -497,7 +520,6 @@ export function createDemoApi(storage = globalThis.localStorage) {
     },
     async removeMember(teamId, userId) {
       need(isHost(), 'Only a host can change team membership.');
-      need(!db.settings.teams_locked, 'Teams are finalized. A host must unlock teams before changing membership.');
       db.memberships = db.memberships.filter(m => !(m.team_id === teamId && m.user_id === userId));
       audit('team_members', 'DELETE', { team_id: teamId, user_id: userId }, null);
       save();
@@ -713,12 +735,16 @@ export function createDemoApi(storage = globalThis.localStorage) {
       need(text.length <= 1000, 'Keep each message under 1000 characters.');
       need(db.settings.ai_chatbot, 'The Round 2 chatbot is switched off by the host.');
       const cfg = db.chatConfig;
-      const reply = simulateChatbot(cfg, text);
-      if (isStaff()) return { reply, remaining: null, preview: true };
-      const teamId = teamOf(me()?.id);
-      need(teamId, 'Your account is not linked to a team.');
-      need(isRoundAccepting(round(2)), 'The chatbot is available only while Round 2 is open.');
-      const used = db.chatMessages.filter(m => m.team_id === teamId && m.role === 'user').length;
+      const staff = isStaff();
+      const teamId = staff ? null : teamOf(me()?.id);
+      if (!staff) {
+        need(teamId, 'Your account is not linked to a team.');
+        need(isRoundAccepting(round(2)), 'The chatbot is available only while Round 2 is open.');
+      }
+      const history = teamId ? db.chatMessages.filter(m => m.team_id === teamId) : [];
+      const reply = simulateChatbot(cfg, text, history);
+      if (staff) return { reply, remaining: null, preview: true };
+      const used = history.filter(m => m.role === 'user').length;
       need(used < cfg.max_messages_per_team, `Your team has used all ${cfg.max_messages_per_team} messages for this round.`);
       db.chatMessages.push({ id: ++db.seq, team_id: teamId, role: 'user', content: text, created_at: now() },
         { id: ++db.seq, team_id: teamId, role: 'bot', content: reply, created_at: now() });

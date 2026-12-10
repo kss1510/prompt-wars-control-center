@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { ROUNDS, DEFAULT_ROUND_4_UPDATE } from '../data';
+import { ROUNDS, DEFAULT_ROUND_4_UPDATE, roundFieldLabel } from '../data';
 import { canViewRubric, eventTiming } from '../lib/rules';
 import { serverNow, useDeadlineTick } from '../lib/clock';
 import { missingTeamsForRound, ROUND_4_DRAFT_KEY } from '../lib/projectorState';
@@ -55,11 +55,11 @@ export function RoundsPage({ctx}){
           {r.responsible&&<p className="round-callout">{r.responsible}</p>}
           {r.localDemo&&<p className="round-callout"><Laptop size={14} weight="duotone"/><span>{r.localDemo}</span></p>}
         </div>}
-        {!isHost&&brief?.brief&&<div className="task-box"><div className="rubric-label">Your task</div><p>{brief.brief}</p>{r.id===4&&brief.update_text&&<div className="update-box"><b>Surprise update:</b> {brief.update_text}</div>}</div>}
+        {!isHost&&(brief?.brief?<div className="task-box"><div className="rubric-label">Your task</div><p>{brief.brief}</p>{r.id===4&&brief.update_released_at&&brief.update_text&&<div className="update-box"><b>Surprise update:</b> {brief.update_text}</div>}</div>:liveRound?.status==='upcoming'&&<p className="hint">Exact question and rules unlock when the host opens this round.</p>)}
         <div className="round-spec">
           <div className="round-deliverables-block">
             <div className="rubric-label">Required submission</div>
-            <ul className="deliverables">{r.fields.filter(f=>f.required).map(f=><li key={f.key}>{f.label}</li>)}</ul>
+            <ul className="deliverables">{r.fields.filter(f=>f.required).map(f=><li key={f.key}>{roundFieldLabel(f,brief)}</li>)}</ul>
           </div>
           <div className="round-rubric-box">
             <div className="round-rubric-head">
@@ -119,7 +119,7 @@ function RoundControls({ctx,round,brief}){
     </div>
     {(round.status==='open'&&d.teams.length>0||round.opens_at||ctx.d.settings.ai_judging||round.id===4)&&<div className="round-controls-meta">
       {round.status==='open'&&d.teams.length>0&&<div className="missing-teams" aria-label={`Missing teams for Round ${round.id}`}>{missing.length===0
-        ?<span className="tag round-open">All {d.teams.length} teams submitted</span>
+        ?<span className="tag round-open">All {d.teams.length} team{d.teams.length===1?'':'s'} submitted</span>
         :<><span className="missing-teams-label">Missing ({missing.length}/{d.teams.length}):</span>{missing.map(t=><span key={t.id} className="tag warn">{t.name}</span>)}</>}</div>}
       {round.opens_at&&<small className="hint">Opened {fmtTime(round.opens_at)} · deadline {fmtTime(round.closes_at)} (database clock)</small>}
       {round.id===4&&<small className="hint">{brief?.update_released_at?`Surprise update released at ${fmtTime(brief.update_released_at)}.`:'Surprise update pre-loaded and ready — wait ~5–6 min after opening Round 4, then click Release surprise update.'}</small>}
@@ -196,12 +196,12 @@ function TaskEditor({ctx,roundId}){
 function ChatbotEditor({ctx}){
   const {d,api,act,saving}=ctx;
   const cfg=d.chatConfig||{};
-  const [form,setForm]=useState({bot_name:cfg.bot_name||'',persona:cfg.persona||'',rules:cfg.rules||'',max_messages_per_team:cfg.max_messages_per_team||30});
+  const [form,setForm]=useState({bot_name:cfg.bot_name||'',persona:cfg.persona||'',rules:cfg.rules||'',max_messages_per_team:cfg.max_messages_per_team||12});
   const [dirty,setDirty]=useState(false);
   const [chatProblem,setChatProblem]=useState('');
   useEffect(()=>{
     if(!dirty&&d.chatConfig){
-      setForm({bot_name:cfg.bot_name||'',persona:cfg.persona||'',rules:cfg.rules||'',max_messages_per_team:cfg.max_messages_per_team||30});
+      setForm({bot_name:cfg.bot_name||'',persona:cfg.persona||'',rules:cfg.rules||'',max_messages_per_team:cfg.max_messages_per_team||12});
     }
   },[dirty,cfg.bot_name,cfg.persona,cfg.rules,cfg.max_messages_per_team,d.chatConfig]);
   const set=(k,v)=>{setDirty(true);setChatProblem('');setForm(f=>({...f,[k]:v}));};

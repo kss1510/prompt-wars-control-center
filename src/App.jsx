@@ -541,7 +541,7 @@ export default function App() {
 
   const rootBackdrop = (
     <TopographicLines
-      className="fixed inset-0 -z-10 pointer-events-none bg-[#f5f2ec] text-[#1b1b1f]"
+      className="topographic-bg"
       levels={13}
       speed={1}
       scale={170}
@@ -602,11 +602,11 @@ export default function App() {
           {currentPage === 'monitor' && isStaff && <MonitorPage ctx={ctx} />}
           {currentPage === 'submissions' && <Submissions ctx={ctx} />}
           {currentPage === 'leaderboard' && <Leaderboard ctx={ctx} />}
-          {currentPage === 'teams' && <TeamsPage ctx={ctx} />}
+          {currentPage === 'teams' && isHost && <TeamsPage ctx={ctx} />}
           {currentPage === 'rounds' && <RoundsPage ctx={ctx} />}
           {currentPage === 'platforms' && <PlatformsPage ctx={ctx} />}
           {currentPage === 'projector-control' && isStaff && <ProjectorControl ctx={ctx} />}
-          {currentPage === 'settings' && <SettingsPage ctx={ctx} />}
+          {currentPage === 'settings' && isHost && <SettingsPage ctx={ctx} />}
           {currentPage === 'forge' && <ForgePage ctx={ctx} />}
           {currentPage === 'chatbot' && <ChatbotPage ctx={ctx} />}
         </Suspense>
@@ -646,9 +646,14 @@ function AuthScreen({ api, demoPreview = false, onBackToDemo }) {
       setNotice('Demo preview — real sign-in requires Supabase auth');
       return;
     }
-    if (mode === 'signup' && kind === 'team') {
-      const problem = teamRegistrationError({ teamName, names, roles, min, max });
-      if (problem) { setError(problem); return; }
+    if (mode === 'signup') {
+      if (!fullName.trim()) { setError('Enter your full name.'); return; }
+      if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email.trim())) { setError('Enter a valid email address.'); return; }
+      if (password.length < 8) { setError('Password must be at least 8 characters.'); return; }
+      if (kind === 'team') {
+        const problem = teamRegistrationError({ teamName, names, roles, min, max });
+        if (problem) { setError(problem); return; }
+      }
     }
     setSaving(true);
     try {

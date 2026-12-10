@@ -195,14 +195,14 @@ export function createSupabaseApi(supabase) {
       if (repId) await run(supabase.from('team_members').insert({ team_id: team.id, user_id: repId }));
       return team;
     },
-    setMemberNames: (id, names, roles = []) => run(supabase.from('teams').update({ member_names: names, member_roles: roles }).eq('id', id)),
+    setMemberNames: (id, names, roles = []) => run(supabase.rpc('host_update_team', { p_team: id, p_member_names: names, p_member_roles: roles })),
     /** Representative self-service (enforced by the database until teams are finalized). */
     registerTeam: (teamName, names, roles) => run(supabase.rpc('register_team', { p_team_name: teamName, p_member_names: names, p_member_roles: roles })),
     updateMyTeam: (teamName, names, roles) => run(supabase.rpc('update_my_team', { p_team_name: teamName, p_member_names: names, p_member_roles: roles })),
-    renameTeam: (id, name) => run(supabase.from('teams').update({ name: name.trim() }).eq('id', id)),
-    deleteTeam: id => run(supabase.from('teams').delete().eq('id', id)),
-    addMember: (teamId, userId) => run(supabase.from('team_members').insert({ team_id: teamId, user_id: userId })),
-    removeMember: (teamId, userId) => run(supabase.from('team_members').delete().eq('team_id', teamId).eq('user_id', userId)),
+    renameTeam: (id, name) => run(supabase.rpc('host_update_team', { p_team: id, p_name: name.trim() })),
+    deleteTeam: id => run(supabase.rpc('host_delete_team', { p_team: id })),
+    addMember: (teamId, userId) => run(supabase.rpc('host_set_team_representative', { p_team: teamId, p_user: userId })),
+    removeMember: (teamId, _userId) => run(supabase.rpc('host_set_team_representative', { p_team: teamId, p_user: null })),
     setTeamsLocked: locked => run(supabase.rpc('host_set_teams_locked', { p_locked: locked })),
     importRoster: (rows, apply) => run(supabase.rpc('host_import_roster', { p_rows: rows, p_apply: apply })),
 
@@ -228,6 +228,7 @@ export function createSupabaseApi(supabase) {
     requeueAi: id => run(supabase.rpc('host_requeue_ai', { p_submission: id })),
     setRole: (userId, role) => run(supabase.rpc('host_set_role', { p_user: userId, p_role: role })),
     flagTeam: (teamId, roundId, reason) => run(supabase.from('team_flags').insert({ team_id: teamId, round_id: roundId || null, reason: String(reason || '').trim() })),
-    removeTeamFlag: flagId => run(supabase.from('team_flags').delete().eq('id', flagId))
+    removeTeamFlag: flagId => run(supabase.from('team_flags').delete().eq('id', flagId)),
+    resetCompetition: code => run(supabase.rpc('host_reset_competition', { p_code: String(code ?? '').trim() }))
   };
 }

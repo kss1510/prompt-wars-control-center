@@ -65,7 +65,7 @@ function HostReadiness({ctx}){
   const todos=checks.filter(c=>!c.ok);
   const passed=checks.filter(c=>c.ok);
   const open=todos.length;
-  return <section className="panel"><div className="panel-title"><div><h2>Event readiness</h2><p className="muted">{open?`${open} item${open>1?'s':''} need attention before the event.`:'Everything is ready.'}</p></div></div>
+  return <section className="panel"><div className="panel-title"><div><h2>Event readiness</h2><p className="muted">{open?`${open} item${open===1?'':'s'} need${open===1?'s':''} attention before the event.`:'Everything is ready.'}</p></div></div>
     <div className="checklist">
       {todos.length>0&&<ul className="checklist-list">{todos.map(c=><ReadinessRow key={c.label} check={c} ctx={ctx}/>)}</ul>}
       {passed.length>0&&<div className="checklist-passed-wrap">
@@ -90,14 +90,14 @@ function StaffSummary({ctx}){
   const people=d.teams.reduce((n,t)=>n+(t.member_names||[]).length,0);
   return <>
     <div className="stats">
-      <Stat label="Participants" value={people} foot={`${d.memberships.length} of ${d.teams.length} teams have their account linked`} icon={Users}/>
+      <Stat label="Participants" value={people} foot={`${d.memberships.length} of ${d.teams.length} team${d.teams.length===1?'':'s'} linked`} icon={Users}/>
       <Stat label="Teams" value={d.teams.length} foot={d.settings.teams_locked?'Finalized':'Not finalized yet'} icon={Users}/>
-      <Stat label="Awaiting judging" value={awaiting.length} foot={`${active.length} active submissions`} icon={ClipboardText}/>
+      <Stat label="Awaiting judging" value={awaiting.length} foot={`${active.length} active submission${active.length===1?'':'s'}`} icon={ClipboardText}/>
       <Stat label="Leader" value={ctx.board[0]?.score??0} foot={ctx.board[0]?.score?`${ctx.board[0].name}${ctx.board[0].tied?' (tied)':''}`:'No scored submissions yet'} icon={Trophy}/>
     </div>
     <div className="content-grid">
       <section className="panel"><div className="panel-title"><div><h2>Rounds</h2><p className="muted">Submissions per round · cumulative points</p></div><button className="text-button" onClick={()=>ctx.setPage('tracker')}>Round tracker <ArrowUpRight size={15} weight="duotone"/></button></div>
-        <div className="round-list">{ROUNDS.map(r=>{const n=active.filter(s=>s.round_id===r.id).length;return <div className="round-row" key={r.id}><span className="round-number">{String(r.id)}</span><div><b>{r.name}</b><p className="muted">{n}/{d.teams.length} teams submitted · <RoundState round={ctx.roundRow(r.id)}/></p></div><strong>{r.max} pts</strong></div>;})}</div></section>
+        <div className="round-list">{ROUNDS.map(r=>{const n=active.filter(s=>s.round_id===r.id).length;return <div className="round-row" key={r.id}><span className="round-number">{String(r.id)}</span><div><b>{r.name}</b><p className="muted">{n}/{d.teams.length} team{d.teams.length===1?'':'s'} submitted · <RoundState round={ctx.roundRow(r.id)}/></p></div><strong>{r.max} pts</strong></div>;})}</div></section>
       <section className="panel"><div className="panel-title"><div><h2>Judging queue</h2><p className="muted">Oldest first</p></div></div>
         {[...awaiting].sort((a,b)=>new Date(a.created_at||0)-new Date(b.created_at||0)||(a.id||0)-(b.id||0)).slice(0,6).map(s=><button className="activity-row as-button" key={s.id} onClick={()=>ctx.setModal({type:'review',submissionId:s.id})}><span className="activity-icon"><Pulse size={16} weight="duotone"/></span><div><b>{ctx.teamName(s.team_id)}</b><p className="muted">Round {s.round_id} · {roundFor(s.round_id)?.name||''} · {ctx.platformName(s.platform_id)}</p></div><StatusBadge status={s.status}/></button>)}
         {!awaiting.length&&<Empty text="Nothing waiting for judges."/>}</section>
@@ -121,7 +121,7 @@ function MyTeam({ctx}){
       return <article className="round-card" key={r.id} data-testid={`round-card-${r.id}`}>
         <div className="round-card-top"><span className="tag">Round {r.id} · {r.max} pts</span><RoundState round={live}/></div>
         <h3>{r.name}</h3><p>{r.desc}</p>
-        {ctx.briefFor(r.id)?.brief&&<div className="task-box"><div className="rubric-label">Your task</div><p>{ctx.briefFor(r.id).brief}</p>{r.id===4&&ctx.briefFor(r.id).update_text&&<div className="update-box"><b>Surprise update:</b> {ctx.briefFor(r.id).update_text}</div>}</div>}
+        {ctx.briefFor(r.id)?.brief?<div className="task-box"><div className="rubric-label">Your task</div><p>{ctx.briefFor(r.id).brief}</p>{r.id===4&&ctx.briefFor(r.id).update_released_at&&ctx.briefFor(r.id).update_text&&<div className="update-box"><b>Surprise update:</b> {ctx.briefFor(r.id).update_text}</div>}</div>:live?.status==='upcoming'&&<p className="hint">Exact question and rules unlock when the host opens this round.</p>}
         {r.id===2&&accepting&&d.chatConfig&&<button className="button small" onClick={()=>ctx.setPage('chatbot')}>Open the Round 2 chatbot</button>}
         <PlatformPicker ctx={ctx} teamId={myTeamId} roundId={r.id} compact/>
         {sub&&d.settings.ai_judging&&['pending','scoring','failed'].includes(sub.ai_status)&&!ctx.isFullyScored(sub)&&<p className="hint">{sub.ai_status==='scoring'?'The AI judge is scoring this round…':isRoundClosed(live, now)?(sub.ai_status==='failed'?'Round closed — AI judge retrying shortly.':'Round closed — the AI judge is queued to score this entry.'):'Submitted. The AI judge scores every team when the round closes.'}</p>}

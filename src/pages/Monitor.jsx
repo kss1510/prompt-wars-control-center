@@ -94,7 +94,7 @@ export function MonitorPage({ ctx }) {
                       >
                         <b className="team-name-ellipsis" title={team.name}>{team.name}</b>
                       </button>
-                      <small className="muted">{(team.member_names || []).length} members</small>
+                      <small className="muted">{(team.member_names || []).length} member{(team.member_names || []).length === 1 ? '' : 's'}</small>
                     </td>
                     {openRound && (
                       <td>

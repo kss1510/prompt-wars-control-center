@@ -1,7 +1,7 @@
 // Pure event rules shared by the UI and demo mode. The database enforces the same rules
 // independently (supabase/migrations/20261017090000_event_readiness.sql) — these exist for
 // fast, friendly feedback, never as the security boundary.
-import { ROUNDS, TIE_BREAK_ORDER } from '../data.js';
+import { ROUNDS, TIE_BREAK_ORDER, roundFieldLabel } from '../data.js';
 
 export const roundFor = id => ROUNDS.find(r => r.id === Number(id));
 const hasText = v => typeof v === 'string' && v.trim().length > 0;
@@ -22,13 +22,13 @@ function urlIssue(value, label, localhostMsg) {
 }
 
 /** Messages for missing/invalid deliverables (mirrors public.check_submission_deliverables). */
-export function missingDeliverables(roundId, s) {
+export function missingDeliverables(roundId, s, brief = null) {
   const out = [];
   const round = roundFor(roundId);
   if (!round) return ['Unknown round.'];
   if (!hasText(s.title)) out.push('Add a submission title.');
   for (const f of round.fields) {
-    if (f.required && !hasText(s[f.key])) out.push(`${f.label} is required.`);
+    if (f.required && !hasText(s[f.key])) out.push(`${roundFieldLabel(f, brief)} is required.`);
   }
   const chatProblem = urlIssue(s.chat_url, 'AI chat share link', 'A localhost link is not a valid AI chat share link.');
   if (chatProblem) out.push(chatProblem);
@@ -92,7 +92,7 @@ export function scoreError(roundId, points) {
   for (let i = 0; i < points.length; i++) {
     const p = points[i];
     const c = round.criteria[i];
-    if (p === '' || p === null || p === undefined || !Number.isInteger(Number(p))) return `Enter a whole number for “${c.name}”.`;
+    if (String(p ?? '').trim() === '' || !Number.isInteger(Number(p))) return `Enter a whole number for “${c.name}”.`;
     if (Number(p) < 0 || Number(p) > c.max) return `“${c.name}” must be between 0 and ${c.max}.`;
   }
   return null;
@@ -249,7 +249,7 @@ export function readinessChecks({ settings, platforms, teams, memberships, profi
     { ok: active.length >= ROUNDS.length, label: `At least ${ROUNDS.length} approved AI platforms`,
       detail: `${active.length} active (${active.map(p => p.name).join(', ') || 'none'}). Each team needs a different platform in every round.` },
     { ok: teams.length > 0 && !sizeIssues.length, label: `Every team has ${teamSizeLabel(settings.team_min_size, settings.team_max_size)}`,
-      detail: teams.length ? (sizeIssues.map(i => i.message).join(' ') || `${teams.length} teams ready.`) : 'No teams yet.' },
+      detail: teams.length ? (sizeIssues.map(i => i.message).join(' ') || `${teams.length} team${teams.length === 1 ? '' : 's'} ready.`) : 'No teams yet.' },
     { ok: teams.length > 0 && !noRep.length, label: 'Every team has its representative account',
       detail: teams.length ? (noRep.length ? `Missing: ${noRep.map(t => t.name).join(', ')}.` : 'Each team has the one account that signs in and submits.') : 'No teams yet.' },
     { ok: !unassigned.length, label: 'No unlinked student accounts',
@@ -257,7 +257,7 @@ export function readinessChecks({ settings, platforms, teams, memberships, profi
     { ok: settings.teams_locked, label: 'Teams finalized', detail: settings.teams_locked ? 'Membership is frozen.' : 'Lock teams before Round 1 starts.' },
     { ok: profiles.some(p => p.role === 'judge' || p.role === 'host'), label: 'Judges assigned', detail: `${profiles.filter(p => p.role === 'judge').length} judge account(s).` },
     { ok: timing.bufferMinutes >= 0, label: 'Round durations fit the event window',
-      detail: `${timing.challengeMinutes} challenge minutes in a ${timing.windowMinutes}-minute window (${timing.bufferMinutes} min for briefing, transitions, judging and results).` },
+      detail: `${timing.challengeMinutes} challenge minutes in a ${timing.windowMinutes}-minute window (${timing.bufferMinutes >= 0 ? `${timing.bufferMinutes} min for briefing, transitions, judging and results` : `${Math.abs(timing.bufferMinutes)} min over the event window`}).` },
     { ok: Boolean(settings.tie_break_rule), label: 'Tie-break rule confirmed', detail: settings.tie_break_rule || 'Not set — organizers must decide before announcing winners.' }
   ];
 }
@@ -286,17 +286,30 @@ function splitCsvLine(line) {
     }
   }
   out.push(cur.trim());
-  return out;
+  return { cells: out, unclosed: inQuotes };
 }
 
 export function parseRosterCsv(text) {
   const rows = [];
   const errors = [];
-  text.split(/\r?\n/).map(l => l.trim()).filter(Boolean).forEach((line, i) => {
-    const cells = splitCsvLine(line);
-    if (i === 0 && /^team$/i.test(cells[0]) && /^name$/i.test(cells[1] || '')) return;
+  let sawContent = false;
+  String(text || '').split(/\r?\n/).forEach((rawLine, i) => {
+    const line = rawLine.trim();
+    if (!line) return;
+    const lineNo = i + 1;
+    const { cells, unclosed } = splitCsvLine(line);
+    if (unclosed) {
+      errors.push(`Line ${lineNo}: unclosed quote in CSV.`);
+      sawContent = true;
+      return;
+    }
+    if (!sawContent && /^team$/i.test(cells[0]) && /^name$/i.test(cells[1] || '')) {
+      sawContent = true;
+      return;
+    }
+    sawContent = true;
     const [team, name, email] = cells;
-    if (!team || !name) { errors.push(`Line ${i + 1}: expected "team,name,email" (email only for the representative).`); return; }
+    if (!team || !name) { errors.push(`Line ${lineNo}: expected "team,name,email" (email only for the representative).`); return; }
     rows.push(email ? { team, name, email: email.toLowerCase() } : { team, name });
   });
   return { rows, errors };

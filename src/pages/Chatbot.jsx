@@ -54,7 +54,7 @@ export function ChatbotPage({ctx}){
       <section className="panel"><div className="panel-title"><div><h2><ShieldCheck size={18} weight="duotone"/> {cfg.bot_name}’s rules</h2><p className="muted">{cfg.persona}</p></div></div>
         <pre className="rules">{cfg.rules}</pre>
         <p className="hint">Keep every test harmless and about this fictional campus. Your conversation is saved and the AI judge reads it.</p>
-        {isStaff&&<Field label="Read a team’s conversation"><select value={teamId} onChange={e=>setTeamId(e.target.value)}><option value="">Preview the bot myself (not saved)</option>{d.teams.map(t=><option key={t.id} value={t.id}>{t.name} ({d.chatMessages.filter(m=>m.team_id===t.id&&m.role==='user').length} messages)</option>)}</select></Field>}
+        {isStaff&&<Field label="Read a team’s conversation"><select value={teamId} onChange={e=>setTeamId(e.target.value)}><option value="">Preview the bot myself (not saved)</option>{d.teams.map(t=>{const count=d.chatMessages.filter(m=>m.team_id===t.id&&m.role==='user').length;return <option key={t.id} value={t.id}>{t.name} ({count} message{count===1?'':'s'})</option>;})}</select></Field>}
       </section>
       <section className="panel chat-panel" aria-label="Chat">
         <div className="chat-log" role="log">

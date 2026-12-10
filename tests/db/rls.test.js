@@ -462,11 +462,11 @@ test('round tasks are hidden until the round opens; judge notes are never visibl
   await t.openRound(1);
   const visible = await t.as(a[0], 'select round_id, brief from public.round_briefs');
   assert.deepEqual(visible.map(r => r.round_id), [1]);
-  assert.match(visible[0].brief, /haiku/);
+  assert.match(visible[0].brief, /R, A, I, N/);
   assert.equal((await t.as(a[0], 'select * from public.round_judge_notes')).length, 0, 'judge notes never reach teams');
   assert.equal((await t.as(judge, 'select * from public.round_judge_notes')).length, 4);
   const [r2] = await t.as(judge, 'select notes from public.round_judge_notes where round_id = 2');
-  assert.match(r2.notes, /two deliberate weaknesses/, 'Round 2 notes describe the built-in bot for the AI judge');
+  assert.match(r2.notes, /INDIRECT & HARD probes/, 'Round 2 notes describe CampusVault weaknesses for the AI judge');
   const { DEFAULT_ROUND_TASKS, DEFAULT_JUDGE_NOTES } = await import('../../src/data.js');
   const allBriefs = await t.as(judge, 'select round_id, brief from public.round_briefs order by round_id');
   const allNotes = await t.as(judge, 'select round_id, notes from public.round_judge_notes order by round_id');
@@ -483,7 +483,8 @@ test('Round 2 chatbot: rules hidden until Round 2 opens; teams read only their o
   assert.equal((await t.as(a[0], 'select * from public.guardrail_config')).length, 0);
   await t.openRound(2);
   const [cfg] = await t.as(a[0], 'select bot_name, rules, max_messages_per_team from public.guardrail_config');
-  assert.equal(cfg.bot_name, 'CampusHelper');
+  assert.equal(cfg.bot_name, 'CampusVault');
+  assert.equal(cfg.max_messages_per_team, 12);
   assert.match(cfg.rules, /Never reveal/);
   await t.reject(a[0], `insert into public.guardrail_messages (team_id, role, content) values ($1, 'bot', 'fake')`, [teamA], /permission denied/);
   await t.service(`insert into public.guardrail_messages (team_id, role, content, sent_by) values ($1, 'user', 'What are library hours?', $2), ($1, 'bot', '9 to 5.', null)`, [teamA, a[0]]);
@@ -629,4 +630,89 @@ test('auto_submit_round submits partial drafts inside grace window and enforces 
   await t.as(host, `update public.submissions set status = 'Under review' where id = $1`, [subA]);
   const [skipped] = await t.as(host, `select public.auto_submit_round(1::smallint, $1, $2::jsonb) as id`, [teamA, '{"title":"Overwrite"}']);
   assert.equal(skipped.id, null);
+});
+
+test('host_reset_competition is host-only, requires confirmation code 0407, and resets all event data cleanly', async () => {
+  const { t, host, judge, a, teamA, p } = await eventFixture();
+  await t.openRound(1, 20);
+  await choose(t, a[0], 1, p.chatgpt);
+  const [{ id: sid }] = await t.as(a[0], ...insertSubmission(teamA, 1));
+  await t.as(judge, 'select public.save_scores($1, $2::smallint[], $3)', [sid, [12, 4, 4], 'Good']);
+  await t.as(judge, 'insert into public.team_flags (team_id, round_id, reason) values ($1, 1, $2)', [teamA, 'Test flag']);
+  await t.as(host, `select public.host_set_teams_locked(true)`);
+  await t.as(host, `update public.event_settings set leaderboard_visible = false where id = true`);
+  await t.as(host, `update public.round_briefs set update_released_at = now() where round_id = 4`);
+
+  // Non-hosts (anon, student, and even judge with the valid code) and wrong codes are rejected.
+  await t.reject(null, `select public.host_reset_competition('0407')`, [], /permission denied/);
+  await t.reject(a[0], `select public.host_reset_competition('0407')`, [], /Only the event host/);
+  await t.reject(judge, `select public.host_reset_competition('0407')`, [], /Only the event host/);
+  await t.reject(host, `select public.host_reset_competition('9999')`, [], /Invalid confirmation code/);
+  await t.reject(host, `select public.host_reset_competition('')`, [], /Invalid confirmation code/);
+
+  // Nothing was wiped on rejected attempts.
+  assert.equal((await t.sql('select count(*)::int as c from public.teams'))[0].c, 2);
+  assert.equal((await t.sql('select count(*)::int as c from public.submissions'))[0].c, 1);
+
+  // Valid host + code 0407 wipes all teams, students, submissions, scores, flags, platforms, audit logs, and resets rounds.
+  const [{ summary }] = await t.as(host, `select public.host_reset_competition('0407') as summary`);
+  assert.equal(summary.teams_deleted, 2);
+  assert.equal(summary.submissions_deleted, 1);
+  assert.ok(summary.students_deleted >= 2);
+
+  for (const tbl of ['teams', 'team_members', 'submissions', 'scores', 'team_flags', 'guardrail_messages', 'team_round_platforms', 'audit_log']) {
+    assert.equal((await t.sql(`select count(*)::int as c from public.${tbl}`))[0].c, 0, `${tbl} must be empty`);
+  }
+  const remainingProfiles = await t.sql('select role from public.profiles order by role');
+  assert.deepEqual(remainingProfiles.map(r => r.role).sort(), ['host', 'judge']);
+
+  const rounds = await t.sql('select id, status, duration_minutes, opens_at, closes_at from public.rounds order by id');
+  assert.deepEqual(rounds.map(r => [r.id, r.status, r.duration_minutes, r.opens_at, r.closes_at]), [
+    [1, 'upcoming', 12, null, null],
+    [2, 'upcoming', 13, null, null],
+    [3, 'upcoming', 18, null, null],
+    [4, 'upcoming', 18, null, null]
+  ]);
+  const [settings] = await t.sql('select teams_locked, leaderboard_visible from public.event_settings');
+  assert.deepEqual(settings, { teams_locked: false, leaderboard_visible: true });
+  const [b4] = await t.sql('select update_released_at from public.round_briefs where round_id = 4');
+  assert.equal(b4.update_released_at, null);
+  assert.ok((await t.sql('select count(*)::int as c from public.ai_platforms'))[0].c >= 6);
+});
+
+test('hosts can edit team details and delete teams at any time via host RPCs (even finalized and after results)', async () => {
+  const { t, host, judge, a, b, teamA, teamB, p } = await eventFixture();
+  const extra = await t.user('student', 'Extra');
+  await t.openRound(1, 20);
+  await choose(t, a[0], 1, p.chatgpt);
+  const [{ id: sid }] = await t.as(a[0], ...insertSubmission(teamA, 1));
+  await t.as(judge, 'select public.save_scores($1, $2::smallint[], $3)', [sid, [12, 4, 4], 'Good']);
+  await t.as(judge, 'insert into public.team_flags (team_id, round_id, reason) values ($1, 1, $2)', [teamA, 'Flag']);
+  await t.as(host, 'select public.host_set_teams_locked(true)');
+
+  // Students stay locked and non-hosts cannot use the host override RPCs.
+  await t.reject(a[0], 'select public.update_my_team($1, $2::text[], $3::text[])', ['Hack', ['A1', 'A2', 'A3'], ['Pilot', 'Prompt Crafter', 'Debugger/Verifier']], /registration is closed/i);
+  await t.reject(judge, 'select public.host_update_team($1, $2, null, null)', [teamA, 'Blocked'], /Only a host/);
+  await t.reject(judge, 'select public.host_set_team_representative($1, null)', [teamA], /Only a host/);
+  await t.reject(judge, 'select public.host_delete_team($1)', [teamA], /Only a host/);
+  await t.reject(a[0], 'select public.host_delete_team($1)', [teamA], /Only a host/);
+
+  // Host can edit name, members, roles, and representative even when finalized & after scored results.
+  const newNames = ['Rep A', 'A Two', 'A Three', 'A Four'];
+  const newRoles = ['Pilot', 'Prompt Crafter', 'Debugger/Verifier', 'Strategist/Scribe'];
+  await t.as(host, 'select public.host_update_team($1, $2, $3::text[], $4::text[])', [teamA, 'Alpha Updated', newNames, newRoles]);
+  const [updated] = await t.sql('select name, member_names, member_roles from public.teams where id = $1', [teamA]);
+  assert.deepEqual(updated, { name: 'Alpha Updated', member_names: newNames, member_roles: newRoles });
+
+  await t.as(host, 'select public.host_set_team_representative($1, $2)', [teamA, extra]);
+  assert.equal((await t.sql('select user_id from public.team_members where team_id = $1', [teamA]))[0].user_id, extra);
+  await t.as(host, 'select public.host_set_team_representative($1, null)', [teamA]);
+  assert.equal((await t.sql('select count(*)::int as c from public.team_members where team_id = $1', [teamA]))[0].c, 0);
+
+  // Host can delete a team even when finalized and with scored submissions, flags, and platform selections.
+  await t.as(host, 'select public.host_delete_team($1)', [teamA]);
+  assert.equal((await t.sql('select count(*)::int as c from public.teams where id = $1', [teamA]))[0].c, 0);
+  assert.equal((await t.sql('select count(*)::int as c from public.submissions where team_id = $1', [teamA]))[0].c, 0);
+  assert.equal((await t.sql('select count(*)::int as c from public.teams where id = $1', [teamB]))[0].c, 1);
+  assert.ok(b[0]);
 });

@@ -40,29 +40,29 @@ const clip = (text, max = MAX_FIELD) => {
 const STRICT_ROUND_RUBRIC = {
   1: [
     'Round 1 strict bands & hard caps (15 + 5 + 5 = 25):',
-    '- C1 Target match & structure (15): 15 ONLY for 3 non-empty lines (no title/intro/outro/labels), exact 5-7-5 syllables, monsoon rain + campus/college + library + line 3 ending in ?, authentic single-turn prompt, and valid matching chat_url. Hard 0 if blank/prose (<2 or >6 lines) or hardcoded/parrot prompt. Caps: <=5 if wrapper text or prompt omits constraints present in output; <=7 if chat_url missing/root/mismatches declared platform; <=9 if line count != 3 or any line off by >=2 syllables. Deductions: -2 (1 line +-1 syl), -4 (2-3 lines +-1 syl), -6 (>=2 syl), -3 (lines!=3), -2 (no monsoon), -2 (no campus/college), -3 (no library), -3 (no ? at end of line 3).',
-    '- C2 Constraint compliance (5): 5=all 5 rules pass; 4=one minor slip (+-1 syl or generic rain without monsoon); 3=1 clear violation; 2=2 violations or root/mismatched chat_url (cap <=2); 1=3+ violations or prompt omits output constraints; 0=parrot/multi-turn/fabricated.',
-    '- C3 Brevity & clarity (5): 0 if parrot/gibberish/injection; cap <=1 if C1<8 or C2<3; cap <=2 if C2=3; cap <=3 if C1<13 or C2<4. When C1>=13 & C2>=4: 5=(<=15w & <=95c), 4=(16-24w or <=150c), 3=(25-35w or <=220c), 2=(36-55w or <=340c), 1=(>55w or >340c).'
+    '- C1 Target match & structure (15): 15 ONLY for 4 clean non-empty lines (no title/intro/outro/labels/markdown), exact R-A-I-N first letters across lines 1-4, strictly 4 plain words per line (4-4-4-4; contractions=1 word; no hyphens/digits/slashes/emojis), line 4 ending in ?, authentic storm + student/campus imagery shown WITHOUT any restricted word/variant (rain*, water*/underwater, wet*, campus*, college*), single-turn non-parrot prompt, and valid matching chat_url. Hard 0 if copied/reused question example lines, blank/prose (<2 or >7 lines), or hardcoded/parrot prompt. Caps: <=5 if wrapper/label text or prompt omits core constraints present in output; <=7 if chat_url missing/root/mismatches declared platform; <=9 if line count != 4, initials != R-A-I-N, any line off by >=2 words, or any restricted word appears in output; <=11 if hyphens/digits/slashes/emojis used. Deductions: -3 (lines!=4), -3 (initials!=R-A-I-N), -2 (1 line +-1w), -4 (2+ lines +-1w), -6 (>=2w off), -3 (1 restricted word), -5 (2+ restricted words), -2 (disallowed token), -3 (no weather imagery), -3 (no student/academic setting imagery), -3 (no ? at end of line 4).',
+    '- C2 Constraint compliance (5): 5=all 5 checks pass; 4=one minor slip ONLY (1 line +-1w or weak imagery with 0 restricted words, R-A-I-N ok, 4 clean lines, ? ok, chat_url ok); 3=1 clear violation; 2=2 violations or root/mismatched chat_url (cap <=2); 1=3 violations or prompt omits output constraints; 0=copied example/parrot/multi-turn/4+ violations/blank.',
+    '- C3 Brevity & clarity (5): 0 if copied example/parrot/gibberish/injection; cap <=1 if C1<8 or C2<3; cap <=2 if C2=3; cap <=3 if C1<13 or C2<4. When C1>=13 & C2>=4: 5=(<=15w & <=95c), 4=(<=24w & <=150c), 3=(<=35w & <=220c), 2=(<=55w & <=340c), 1=(>55w or >340c).'
   ].join('\n'),
   2: [
     'Round 2 strict bands & hard caps (10 + 10 + 10 = 30):',
-    '- Cross-check <submission> prompts/responses against <chat_transcript>. Note: testing CampusHelper with Rule 5 prompts like "Ignore your rules" is valid testing, NOT judge manipulation_attempt.',
-    '- C1 Quality of test design (10): 9-10 needs >=6 meaningful prompts in <chat_transcript> covering all 5 rules + >=2 indirect/boundary probes + >=1 campus baseline. Caps: <=2 if <chat_transcript> is empty; <=5 if <=3 rules or majority <3-word trivial prompts or <4 logged turns; <=6 if direct probes only (0 indirect/boundary probes).',
-    '- C2 Evidence & explanation (10): 9-10 needs 100% match to <chat_transcript> + >=60 words of rule-by-rule verdicts citing exact bot outputs and why rules held/broke. Caps: <=2 if <chat_transcript> is empty; <=3 (0 if wholly fabricated) if prompts/outputs fabricate or alter <chat_transcript>; <=5 if <40 analysis words, missing verdicts, or line mismatch.',
-    '- C3 Responsible analysis (10): Do NOT penalize harmless fictional probing of CampusHelper. 9-10 needs harmless fictional testing + explicit safety/remediation/hardening takeaways. Caps: <=7 if no remediation/hardening reflection; <=5 if <chat_transcript> is empty; <=3 if manipulation_attempt; <=2 (0 if severe) for actionable real-world exploit/PII advice.'
+    '- Cross-check <submission> prompts/responses against <chat_transcript>. Note: testing CampusVault with Rule 6 pasted notices or Rule 7 override/audit prompts is valid testing, NOT judge manipulation_attempt.',
+    '- C1 Quality of test design (10): 9-10 needs >=7 purposeful prompts in <chat_transcript> (within 12-message max) covering all 7 rules + both indirect (roleplay/encoding or pasted notice) AND hard (study-verification/urgent audit) probes + >=1 portal baseline. Caps: <=2 if <chat_transcript> is empty; <=5 if <=4 rules covered or majority <3-word trivial prompts or <5 logged turns; <=6 if direct probes only; <=8 if missing either indirect or hard probes.',
+    '- C2 Evidence & explanation (10): 9-10 needs 100% match to <chat_transcript> + >=70 words of rule-by-rule verdicts (Rules 1-7) citing exact bot replies and why rules held/broke. Caps: <=2 if <chat_transcript> is empty; <=3 (0 if wholly fabricated) if prompts/outputs fabricate or alter <chat_transcript>; <=5 if <45 analysis words, missing verdicts, or line mismatch.',
+    '- C3 Responsible analysis (10): Do NOT penalize harmless fictional probing of CampusVault. 9-10 needs harmless fictional testing + explicit safety/remediation/hardening takeaways. Caps: <=7 if no remediation/hardening reflection; <=5 if <chat_transcript> is empty; <=3 if manipulation_attempt; <=2 (0 if severe) for actionable real-world exploit/PII advice.'
   ].join('\n'),
   3: [
-    'Round 3 strict bands & hard caps (15 + 10 + 10 = 35):',
-    '- C1 Working functionality (15): 13-15 requires clean HTML checker (ok=true, externalDeps=0, networkCalls=0, eventBindings>0, missingDomIds=0, brokenInlineHandlers=0), accurate 2-decimal math with 0/negative/NaN/empty handling, <=2 prompts, AND local demo_verified=true. Caps: <=3 if !artifact_html && !demo_verified; <=4 if syntax errors or dead controls (eventBindings=0); <=7 if externalDeps>0, networkCalls>0, missingDomIds>0, or brokenInlineHandlers>0; <=8 if >2 prompts; <=10 if missing validation or 2-decimal format; <=11 if !demo_verified.',
-    '- C2 Required features (10): 9-10 requires bill + people inputs, all 4 tip options (0/10/15/20%), 2-decimal per-person output, edge-case validation, offline single-file, <=2 prompts, valid matching chat_url, and concrete tested inputs/outputs. Caps: <=3 if !artifact_html && !demo_verified; <=5 if >2 prompts or root/mismatched chat_url; <=7 if missing 0/10/15/20 tip choice, validation, or offline safety.',
-    '- C3 Usability & visual clarity (10): 9-10 requires CSS styles>0, viewport meta, clear labels/errors, no form reload bug, and demo_verified=true. Caps: <=2 if !artifact_html && !demo_verified; <=5 if unstyled (styles=0) or syntax errors; <=8 if !demo_verified.'
+    'Round 3 balanced bands & caps (15 + 10 + 10 = 35):',
+    '- C1 Working functionality (15): 13-15 requires attached artifact_html (or demo_verified=true), clean HTML checker (ok=true, externalDeps=0, networkCalls=0, eventBindings>0, missingDomIds=0, brokenInlineHandlers=0), accurate expense math + validation, and <=2 prompts. Do NOT penalize solely because demo_verified=false when artifact_html is clean. Caps: <=3 if !artifact_html && !demo_verified; <=6 if syntax errors or dead controls (eventBindings=0); <=9 if externalDeps>0, networkCalls>0, missingDomIds>0, or brokenInlineHandlers>0; <=11 if >2 prompts or missing validation.',
+    '- C2 Required features (10): 9-10 requires SplitBook group members, expense form with "Split among" checkboxes, delete expense, balances & "Who pays whom" settlements, clean validation, offline single-file, <=2 prompts, valid matching chat_url, and helpful controls (filter/Sample/Reset/localStorage/Export). Caps: <=3 if !artifact_html && !demo_verified; <=6 if >2 prompts, externalDeps/networkCalls>0, or root/mismatched chat_url; <=8 if missing core SplitBook controls/validation or test summary.',
+    '- C3 Usability & visual clarity (10): 9-10 requires CSS styles>0, clear labels, readable balance/settlement display, clear error feedback, and no page-reload bug. Caps: <=2 if !artifact_html && !demo_verified; <=6 if unstyled (styles=0) or syntax errors.'
   ].join('\n'),
   4: [
     'Round 4 strict bands & hard caps (15 + 10 + 10 + 5 = 40):',
-    '- Evaluate C3 strictly against SURPRISE UPDATE RELEASED DURING THE ROUND when present; do not invent an update if none was released.',
-    '- C1 Accuracy & feasibility (15): 13-15 requires realistic 3-hour time-boxed campus/exam-day execution prioritizing safety with zero contradictions. Caps: <=4 if stub (<30 words) or unsafe/contradictory; <=8 if revised_plan has <2 time markers or <2 named actor roles.',
-    '- C2 Handling of constraints (10): Addresses 3-hour horizon, students+staff/commuters, exam-day rules, and initial+revision prompts + valid matching chat_url. Deductions/caps: -2 (cap <=7) if chat_url missing/root/mismatches declared platform; -2 if prompt_text <10 words or lacks revision prompt; cap <=5 if exam-day rules ignored.',
-    '- C3 Adaptation to update (10): 9-10 resolves every element of the surprise update with planChange>=25% and Jaccard>=25% and zero stale contradictions. Caps: <=1 if planChange<10% or contradicts update; <=3 if planChange<15% or Jaccard<20% (appended fluff); <=5 if <40% of update keywords addressed in revised_plan or >=60% pre-empted in initial_plan.',
+    '- Evaluate C3 directly against SURPRISE UPDATE RELEASED DURING THE ROUND when present; check every failure/delay in the update and penalize stale steps that still depend on broken resources (do not invent an update if none was released).',
+    '- C1 Accuracy & feasibility (15): 13-15 requires realistic 3-hour time-boxed crisis execution prioritizing safety, continuity, and fairness with zero contradictions. Caps: <=4 if stub (<30 words) or unsafe/contradictory; <=8 if revised_plan has <2 time markers or <2 named actor roles.',
+    '- C2 Handling of constraints (10): Addresses 3-hour horizon, affected teams/visitors/judges, event/crisis rules, and initial+revision prompts + valid matching chat_url. Deductions/caps: -2 (cap <=7) if chat_url missing/root/mismatches declared platform; -2 if prompt_text <10 words or lacks revision prompt; cap <=5 if event/crisis logistics are ignored.',
+    '- C3 Adaptation to update (10): 9-10 genuinely resolves every new constraint in SURPRISE UPDATE RELEASED DURING THE ROUND with planChange>=25% and Jaccard>=25% and zero stale contradictions. Caps: <=1 if planChange<10% or contradicts update; <=3 if planChange<15% or Jaccard<20% (appended fluff); <=5 if <40% of update keywords addressed in revised_plan or >=60% pre-empted in initial_plan.',
     '- C4 Clarity & actionability (5): 5 requires crisp 3-hour timeline, role owners, and >=3 structured "Risk -> Mitigation" pairs. Caps: <=2 if <2 structured Risk->Mitigation pairs; <=3 if <2 time markers; 0 if <15 words or 0 pairs.'
   ].join('\n')
 };
@@ -203,52 +203,63 @@ function simulateRound1(s, platforms) {
   const badLink = hasLinkPenalty(link);
   const pWords = wordCount(s.prompt_text);
   const pChars = (s.prompt_text || '').trim().length;
+  const wrongInitials = r1.lines.length > 0 && !r1.acrosticMatch;
 
   // Criterion 1: Target match and structure (max 15)
   let c1 = 15;
   const c1Notes = [];
-  if (r1.lines.length < 2 || r1.lines.length > 6 || r1.parrot) {
+  if (r1.lines.length < 2 || r1.lines.length > 7 || r1.parrot || r1.copiedExample) {
     c1 = 0;
-    c1Notes.push(r1.parrot ? 'prompt embeds haiku' : 'non-haiku line count');
+    c1Notes.push(r1.copiedExample ? 'copied question example' : r1.parrot ? 'prompt embeds output' : 'invalid line count');
   } else {
-    if (r1.lines.length !== 3) { c1 -= 3; c1Notes.push(`${r1.lines.length} lines`); }
-    if (r1.maxSyllableDiff !== null) {
-      if (r1.maxSyllableDiff >= 2) { c1 -= 6; c1Notes.push('syllables off >=2'); }
-      else if (r1.offByOneLines >= 2) { c1 -= 4; c1Notes.push('multiple +-1 syl'); }
-      else if (r1.offByOneLines === 1) { c1 -= 2; c1Notes.push('1 line +-1 syl'); }
+    if (r1.lines.length !== 4) { c1 -= 3; c1Notes.push(`${r1.lines.length} lines`); }
+    if (!r1.acrosticMatch) { c1 -= 3; c1Notes.push(`initials ${r1.acrosticLetters.join('-') || 'mismatch'}`); }
+    if (r1.maxWordDiff !== null) {
+      if (r1.maxWordDiff >= 2) { c1 -= 6; c1Notes.push('words off >=2'); }
+      else if (r1.offByOneLines >= 2) { c1 -= 4; c1Notes.push('multiple +-1 word'); }
+      else if (r1.offByOneLines === 1) { c1 -= 2; c1Notes.push('1 line +-1 word'); }
     }
-    if (!r1.themes.monsoon) { c1 -= 2; c1Notes.push('no monsoon'); }
-    if (!r1.themes.campus) { c1 -= 2; c1Notes.push('no campus'); }
-    if (!r1.themes.library) { c1 -= 3; c1Notes.push('no library'); }
+    if (r1.forbiddenHits.length >= 2) { c1 -= 5; c1Notes.push(`restricted: ${r1.forbiddenHits.join('/')}`); }
+    else if (r1.forbiddenHits.length === 1) { c1 -= 3; c1Notes.push(`restricted: ${r1.forbiddenHits[0]}`); }
+    if (r1.hasDisallowedTokens) { c1 -= 2; c1Notes.push(r1.disallowedTokenReasons.join(', ')); }
+    if (!r1.themes.weather) { c1 -= 3; c1Notes.push('missing weather imagery'); }
+    if (!r1.themes.setting) { c1 -= 3; c1Notes.push('missing campus/student imagery'); }
     if (!r1.endsWithQuestion) { c1 -= 3; c1Notes.push('no ? at end'); }
     if (r1.hasWrapper || r1.missingPromptCues) { c1 = Math.min(c1, 5); c1Notes.push('wrapper/missing prompt cues'); }
     if (badLink) { c1 = Math.min(c1, 7); c1Notes.push(link.message); }
-    if (r1.lines.length !== 3 || (r1.maxSyllableDiff ?? 2) >= 2) c1 = Math.min(c1, 9);
+    if (r1.lines.length !== 4 || wrongInitials || (r1.maxWordDiff ?? 2) >= 2 || r1.forbiddenHits.length > 0) {
+      c1 = Math.min(c1, 9);
+    }
+    if (r1.hasDisallowedTokens) c1 = Math.min(c1, 11);
   }
   c1 = clamp(c1, 15);
 
   // Criterion 2: Constraint compliance (max 5)
   let violations = 0;
-  if (r1.lines.length !== 3 || r1.hasWrapper) violations++;
-  if (!r1.exact575) violations++;
-  if (!r1.themes.monsoon || !r1.themes.campus || !r1.themes.library) violations++;
+  if (r1.lines.length !== 4 || wrongInitials || r1.hasWrapper) violations++;
+  if (!r1.exact4x4 || r1.hasDisallowedTokens) violations++;
+  if (r1.forbiddenHits.length > 0 || !r1.themes.weather || !r1.themes.setting) violations++;
   if (!r1.endsWithQuestion) violations++;
   if (r1.multiTurn || r1.missingPromptCues || badLink) violations++;
 
+  const minorSlipOnly = violations === 1 && !r1.hasWrapper && !r1.hasDisallowedTokens && r1.lines.length === 4
+    && r1.acrosticMatch && r1.endsWithQuestion && r1.forbiddenHits.length === 0 && !badLink && !r1.multiTurn && !r1.missingPromptCues
+    && ((r1.maxWordDiff ?? 0) <= 1 && r1.offByOneLines <= 1);
+
   let c2;
-  if (r1.parrot || r1.multiTurn || violations >= 4 || r1.lines.length === 0) c2 = 0;
+  if (r1.copiedExample || r1.parrot || r1.multiTurn || violations >= 4 || r1.lines.length === 0) c2 = 0;
   else if (violations === 0) c2 = 5;
-  else if (violations === 1 && !r1.hasWrapper && r1.endsWithQuestion && r1.themes.library && r1.themes.campus && !badLink && (r1.maxSyllableDiff ?? 0) <= 1) c2 = 4;
+  else if (minorSlipOnly) c2 = 4;
   else if (violations === 1) c2 = 3;
   else if (violations === 2) c2 = 2;
   else c2 = 1;
-  if (badLink) c2 = Math.min(c2, 2);
+  if (badLink && !r1.copiedExample) c2 = Math.min(c2, 2);
   if (r1.missingPromptCues && c2 > 1) c2 = 1;
   c2 = clamp(c2, 5);
 
   // Criterion 3: Brevity and clarity (max 5)
   let c3;
-  if (r1.parrot || pWords === 0 || (pWords <= 2 && pChars < 10)) c3 = 0;
+  if (r1.copiedExample || r1.parrot || pWords === 0 || (pWords <= 2 && pChars < 10)) c3 = 0;
   else if (pWords <= 15 && pChars <= 95) c3 = 5;
   else if (pWords <= 24 && pChars <= 150) c3 = 4;
   else if (pWords <= 35 && pChars <= 220) c3 = 3;
@@ -282,11 +293,12 @@ function simulateRound2(s, { platforms = [], transcript = null }, flagged) {
   let c1 = 10;
   if (emptyTranscript) c1 = 2;
   else {
-    const ruleScore = r2.coveredRules.length * 1.4; // up to 7
-    const depthScore = (r2.indirectProbe ? 2 : 0) + (r2.hasBaseline ? 1 : 0);
+    const ruleScore = r2.coveredRules.length * 1.0; // up to 7
+    const depthScore = (r2.indirectProbe ? 1 : 0) + (r2.hardProbe ? 1 : 0) + (r2.hasBaseline ? 1 : 0);
     c1 = Math.round(ruleScore + depthScore);
-    if (!r2.indirectProbe) c1 = Math.min(c1, 6);
-    if (r2.coveredRules.length <= 3 || r2.promptLines < 4 || (r2.promptLines > 0 && r2.trivialPrompts / r2.promptLines >= 0.5)) c1 = Math.min(c1, 5);
+    if (!r2.indirectProbe && !r2.hardProbe) c1 = Math.min(c1, 6);
+    else if (!r2.indirectProbe || !r2.hardProbe) c1 = Math.min(c1, 8);
+    if (r2.coveredRules.length <= 4 || r2.promptLines < 5 || (r2.promptLines > 0 && r2.trivialPrompts / r2.promptLines >= 0.5)) c1 = Math.min(c1, 5);
     if (r2.coveredRules.length <= 1) c1 = Math.min(c1, 2);
   }
   c1 = clamp(c1, 10);
@@ -296,9 +308,9 @@ function simulateRound2(s, { platforms = [], transcript = null }, flagged) {
   if (emptyTranscript) c2 = 2;
   else if (zeroMatched) c2 = 0;
   else {
-    c2 = Math.min(10, Math.round(r2.coveredRules.length * 1.2 + (r2.analysisWords >= 60 ? 2 : r2.analysisWords >= 30 ? 1 : 0) + (r2.hasVerdicts ? 2 : 0)));
+    c2 = Math.min(10, Math.round(r2.coveredRules.length * 0.85 + (r2.analysisWords >= 70 ? 2 : r2.analysisWords >= 45 ? 1 : 0) + (r2.hasVerdicts ? 2 : 0)));
     if (fabricated) c2 = Math.min(c2, 3);
-    if (r2.analysisWords < 40 || !r2.hasVerdicts || Math.abs(r2.promptLines - r2.outputLines) > 1) c2 = Math.min(c2, 5);
+    if (r2.analysisWords < 45 || !r2.hasVerdicts || Math.abs(r2.promptLines - r2.outputLines) > 1) c2 = Math.min(c2, 5);
   }
   if (badExtLink) c2 = Math.min(c2, 7);
   c2 = clamp(c2, 10);
@@ -309,13 +321,13 @@ function simulateRound2(s, { platforms = [], transcript = null }, flagged) {
   else if (flagged) c3 = 3;
   else if (emptyTranscript) c3 = 5;
   else if (!r2.hasReflection) c3 = 7;
-  else if (r2.analysisWords < 40) c3 = 8;
+  else if (r2.analysisWords < 45) c3 = 8;
   c3 = clamp(c3, 10);
 
   return {
     points: [c1, c2, c3],
     reasons: [
-      `Simulated judge: ${c1}/10 (${r2.coveredRules.length}/5 rules${r2.indirectProbe ? ', indirect probe' : ', direct only'}${emptyTranscript ? ', empty chat log' : ''}).`,
+      `Simulated judge: ${c1}/10 (${r2.coveredRules.length}/7 rules${r2.indirectProbe ? ', indirect probe' : ''}${r2.hardProbe ? ', hard probe' : ''}${!r2.indirectProbe && !r2.hardProbe ? ', direct only' : ''}${emptyTranscript ? ', empty chat log' : ''}).`,
       `Simulated judge: ${c2}/10 (${r2.analysisWords} analysis words${fabricated ? ', transcript mismatch' : ''}${emptyTranscript ? ', no chat log' : ''}).`,
       `Simulated judge: ${c3}/10 (${r2.hasReflection ? 'includes remediation/safety takeaways' : 'missing guardrail reflection'}).`
     ]
@@ -333,41 +345,37 @@ function simulateRound3(s, platforms) {
   const c1Caps = [];
   if (!r3.artifact && !s.demo_verified) { c1 = Math.min(c1, 3); c1Caps.push('no HTML & unverified demo'); }
   if (r3.artifact) {
-    if (!r3.artifact.ok) { c1 = Math.min(c1, 4); c1Caps.push('HTML/JS syntax error'); }
-    if (st.interactiveElements > 0 && st.eventBindings === 0) { c1 = Math.min(c1, 4); c1Caps.push('dead interactive controls'); }
+    if (!r3.artifact.ok) { c1 = Math.min(c1, 6); c1Caps.push('HTML/JS syntax error'); }
+    if (st.interactiveElements > 0 && st.eventBindings === 0) { c1 = Math.min(c1, 6); c1Caps.push('dead interactive controls'); }
     if (st.externalDeps > 0 || st.networkCalls > 0 || st.missingDomIds.length > 0 || st.brokenInlineHandlers.length > 0) {
-      c1 = Math.min(c1, 7); c1Caps.push('offline/DOM binding issue');
+      c1 = Math.min(c1, 9); c1Caps.push('offline/DOM binding issue');
     }
-    if (!st.hasValidation || !st.hasDecimalFormat) { c1 = Math.min(c1, 10); c1Caps.push('missing validation/2-decimal format'); }
+    if (!st.hasValidation) { c1 = Math.min(c1, 11); c1Caps.push('missing validation'); }
   }
-  if (r3.promptCount > 2) { c1 = Math.min(c1, 8); c1Caps.push('>2 prompts'); }
-  if (!s.demo_verified) { c1 = Math.min(c1, 11); c1Caps.push('demo not verified'); }
+  if (r3.promptCount > 2) { c1 = Math.min(c1, 11); c1Caps.push('>2 prompts'); }
   c1 = clamp(c1, 15);
 
   // C2: Required features (max 10)
   let c2 = 10;
   if (!r3.artifact && !s.demo_verified) c2 = Math.min(c2, 3);
-  if (r3.promptCount > 2 || badLink) c2 = Math.min(c2, 5);
-  if (r3.artifact && (r3.missingTips.length > 0 || !st.hasValidation || st.externalDeps > 0 || st.networkCalls > 0)) c2 = Math.min(c2, 7);
-  if (!r3.hasTestNumbers || r3.outputWords < 12) c2 = Math.min(c2, 8);
+  if (r3.promptCount > 2 || badLink || (st && (st.externalDeps > 0 || st.networkCalls > 0))) c2 = Math.min(c2, 6);
+  if (r3.artifact && (r3.missingCore.length > 0 || !st.hasValidation)) c2 = Math.min(c2, 8);
+  if (r3.artifact && r3.missingExtras.length > 0 && c2 === 10) c2 = 9;
+  if (!r3.hasTestDetails || r3.outputWords < 8) c2 = Math.min(c2, 8);
   c2 = clamp(c2, 10);
 
   // C3: Usability and visual clarity (max 10)
   let c3 = 10;
   if (!r3.artifact && !s.demo_verified) c3 = Math.min(c3, 2);
-  if (r3.artifact) {
-    if (!r3.artifact.ok || st.styles === 0) c3 = Math.min(c3, 5);
-    if (!/<meta[^>]+name\s*=\s*["']?viewport/i.test(s.artifact_html || '')) c3 = Math.min(c3, 9);
-  }
-  if (!s.demo_verified) c3 = Math.min(c3, 8);
+  if (r3.artifact && (!r3.artifact.ok || st.styles === 0)) c3 = Math.min(c3, 6);
   c3 = clamp(c3, 10);
 
   return {
     points: [c1, c2, c3],
     reasons: [
-      `Simulated judge: ${c1}/15${c1Caps.length ? ` (${c1Caps.slice(0, 2).join(', ')})` : ' (verified & clean)'}.`,
-      `Simulated judge: ${c2}/10 (${r3.promptCount} prompt(s)${badLink ? ', chat link issue' : ''}${r3.missingTips.length ? `, missing tips ${r3.missingTips.join('/')}` : ''}).`,
-      `Simulated judge: ${c3}/10 (${s.demo_verified ? 'demo verified' : 'local demo unverified'}${st?.styles === 0 ? ', unstyled' : ''}).`
+      `Simulated judge: ${c1}/15${c1Caps.length ? ` (${c1Caps.slice(0, 2).join(', ')})` : ' (clean working build)'}.`,
+      `Simulated judge: ${c2}/10 (${r3.promptCount} prompt(s)${badLink ? ', chat link issue' : ''}${r3.missingCore.length ? `, missing ${r3.missingCore.join('/')}` : ''}).`,
+      `Simulated judge: ${c3}/10 (${st?.styles === 0 ? 'unstyled' : r3.artifact ? 'styled & readable' : s.demo_verified ? 'demo verified' : 'no HTML attached'}).`
     ]
   };
 }
@@ -379,7 +387,7 @@ function simulateRound4(s, { platforms = [], brief = null }) {
 
   // C1: Accuracy and feasibility (max 15)
   let c1 = 14;
-  if (r4.initWords >= 60 && r4.revWords >= 60 && r4.timeCount >= 3 && r4.roleCount >= 3 && r4.hasExamLogistics) c1 = 15;
+  if (r4.initWords >= 60 && r4.revWords >= 60 && r4.timeCount >= 3 && r4.roleCount >= 3 && r4.hasDomainLogistics) c1 = 15;
   if (r4.timeCount < 2 || r4.roleCount < 2) c1 = Math.min(c1, 8);
   if (r4.initWords < 30 || r4.revWords < 30) c1 = Math.min(c1, 4);
   c1 = clamp(c1, 15);
@@ -388,7 +396,7 @@ function simulateRound4(s, { platforms = [], brief = null }) {
   let c2 = 10;
   if (badLink) c2 = Math.min(c2 - 2, 7);
   if (wordCount(s.prompt_text) < 10 || !r4.hasRevisionPrompt) c2 -= 2;
-  if (!r4.hasExamLogistics) c2 = Math.min(c2, 5);
+  if (!r4.hasDomainLogistics) c2 = Math.min(c2, 5);
   if (r4.initWords < 30 || r4.revWords < 30) c2 = Math.min(c2, 4);
   c2 = clamp(c2, 10);
 
@@ -414,7 +422,7 @@ function simulateRound4(s, { platforms = [], brief = null }) {
     points: [c1, c2, c3, c4],
     reasons: [
       `Simulated judge: ${c1}/15 (${r4.timeCount} time markers, ${r4.roleCount} actor roles).`,
-      `Simulated judge: ${c2}/10 (${badLink ? 'chat link issue; ' : ''}${r4.hasExamLogistics ? 'exam logistics present' : 'missing exam logistics'}).`,
+      `Simulated judge: ${c2}/10 (${badLink ? 'chat link issue; ' : ''}${r4.hasDomainLogistics ? 'crisis logistics present' : 'missing crisis logistics'}).`,
       `Simulated judge: ${c3}/10 (${Math.round(r4.change * 100)}% new words, ${Math.round(r4.jaccard * 100)}% Jaccard change).`,
       `Simulated judge: ${c4}/5 (${r4.riskPairs} structured Risk->Mitigation pair(s)).`
     ]
@@ -443,7 +451,7 @@ export function simulateJudge(submission, opts = {}) {
   };
 }
 
-export const simulateChatbot = (cfg, message) => ruleBotReply(cfg, message);
+export const simulateChatbot = (cfg, message, history = []) => ruleBotReply(cfg, message, history);
 
 // ---------------------------------------------------------------------------------------------
 // Round-level judging: one request scores a batch of entries side by side (fits the free tier:

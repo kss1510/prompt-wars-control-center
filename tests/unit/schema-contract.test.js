@@ -109,3 +109,19 @@ test('auto_submit_round RPC guards grace window and preserves strict direct-inse
   assert.match(migrationSql, /120 seconds/);
   assert.match(migrationSql, /grant execute on function public\.auto_submit_round\(smallint, bigint, jsonb\) to authenticated/i);
 });
+
+test('host_reset_competition enforces host-only authorization and confirmation code', () => {
+  assert.match(migrationSql, /create or replace function public\.host_reset_competition\(p_code text\)/i);
+  assert.match(migrationSql, /if not public\.is_host\(\)/i);
+  assert.match(migrationSql, /0407/);
+  assert.match(migrationSql, /revoke all on function public\.host_reset_competition\(text\) from public, anon/i);
+  assert.match(migrationSql, /grant execute on function public\.host_reset_competition\(text\) to authenticated/i);
+});
+
+test('host team management RPCs allow host edits/deletes anytime while revoking trusted GUC helper', () => {
+  assert.match(migrationSql, /create or replace function public\.trusted_host_team_rpc\(\)/i);
+  assert.match(migrationSql, /create or replace function public\.host_update_team\(/i);
+  assert.match(migrationSql, /create or replace function public\.host_set_team_representative\(/i);
+  assert.match(migrationSql, /create or replace function public\.host_delete_team\(p_team bigint\)/i);
+  assert.match(migrationSql, /grant execute on function[\s\S]*public\.host_delete_team\(bigint\) to authenticated/i);
+});

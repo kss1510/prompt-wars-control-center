@@ -47,7 +47,7 @@ const ROUND_BGM_DECK = [
     code: 'R1',
     name: 'Prompt Golf',
     label: 'R1 · Prompt Golf',
-    intro: { id: 'r1-intro', slot: 'intro', title: 'The Less I Know The Better', src: '/audio/r1-intro.mp3', loop: false },
+    intro: { id: 'r1-intro', slot: 'intro', title: 'Stay', src: '/audio/r1-intro.mp3', loop: false },
     last30s: { id: 'r1-last-30s', slot: 'last30', title: 'Run Boy Run', src: '/audio/r1-last-30s.mp3', loop: false }
   },
   {
@@ -55,16 +55,16 @@ const ROUND_BGM_DECK = [
     code: 'R2',
     name: 'Guardrail Challenge',
     label: 'R2 · Guardrail Challenge',
-    intro: { id: 'r2-intro', slot: 'intro', title: '007 Theme', src: '/audio/r2-intro.mp3', loop: false },
-    last30s: { id: 'r2-last-30s', slot: 'last30', title: 'Mombasa (Inception)', src: '/audio/r2-last-30s.mp3', loop: false }
+    intro: { id: 'r2-intro', slot: 'intro', title: 'Do I Wanna Know', src: '/audio/r2-intro.mp3', loop: false },
+    last30s: { id: 'r2-last-30s', slot: 'last30', title: 'Avengers Theme', src: '/audio/r2-last-30s.mp3', loop: false }
   },
   {
     roundId: 3,
     code: 'R3',
     name: 'Artifact Forge',
     label: 'R3 · Artifact Forge',
-    intro: { id: 'r3-intro', slot: 'intro', title: 'Mission: Impossible', src: '/audio/r3-intro.mp3', loop: false },
-    last30s: { id: 'r3-last-30s', slot: 'last30', title: 'Supermarine (Dunkirk)', src: '/audio/r3-last-30s.mp3', loop: false }
+    intro: { id: 'r3-intro', slot: 'intro', title: 'The Less I Know The Better', src: '/audio/r3-intro.mp3', loop: false },
+    last30s: { id: 'r3-last-30s', slot: 'last30', title: '007 Theme', src: '/audio/r3-last-30s.mp3', loop: false }
   },
   {
     roundId: 4,
@@ -72,7 +72,7 @@ const ROUND_BGM_DECK = [
     name: 'AI Survival Dilemma',
     label: 'R4 · AI Survival Dilemma',
     intro: { id: 'r4-intro', slot: 'intro', title: 'F1 Theme', src: '/audio/r4-intro.mp3', loop: false },
-    last30s: { id: 'r4-last-30s', slot: 'last30', title: 'Can You Hear The Music', src: '/audio/r4-last-30s.mp3', loop: false }
+    last30s: { id: 'r4-last-30s', slot: 'last30', title: 'Mission: Impossible', src: '/audio/r4-last-30s.mp3', loop: false }
   }
 ];
 
@@ -139,18 +139,18 @@ function SyncedClock({ round }) {
 
 /** Isolated event-start countdown readout so 1Hz ticks stay local and stop when live or hidden. */
 function EventCountdownReadout({ eventStartsAt }) {
-  const [now, setNow] = useState(() => Date.now());
+  const [now, setNow] = useState(() => serverNow());
   const counting = Boolean(eventStartsAt && eventStartsAt > now);
   useEffect(() => {
     if (!eventStartsAt) return undefined;
-    setNow(Date.now());
-    if (eventStartsAt <= Date.now()) return undefined;
+    setNow(serverNow());
+    if (eventStartsAt <= serverNow()) return undefined;
     const id = window.setInterval(() => {
       if (typeof document === 'undefined' || document.visibilityState === 'visible') {
-        setNow(Date.now());
+        setNow(serverNow());
       }
     }, 1000);
-    const onVis = () => { if (document.visibilityState === 'visible') setNow(Date.now()); };
+    const onVis = () => { if (document.visibilityState === 'visible') setNow(serverNow()); };
     document.addEventListener('visibilitychange', onVis);
     return () => {
       window.clearInterval(id);
@@ -195,6 +195,7 @@ export function ProjectorControl({ ctx }) {
   });
   const [viewOverride, setViewOverride] = useState('auto');
   const [forceShowStandings, setForceShowStandings] = useState(() => Boolean(initialSync.forceShowStandings));
+  const [rulesCollapsed, setRulesCollapsed] = useState(() => Boolean(initialSync.rulesCollapsed));
   const [projectorState, setProjectorState] = useState(null);
   const [activeBgmTrack, setActiveBgmTrack] = useState(() => initialSync.activeBgmTrack || null);
   const [missingTracks, setMissingTracks] = useState({});
@@ -205,6 +206,7 @@ export function ProjectorControl({ ctx }) {
   const [previewAlert, setPreviewAlert] = useState(() => initialSync.redAlert?.text || null);
   const [missionPassed, setMissionPassed] = useState(() => initialSync.missionPassed || null);
   const [winnerReveal, setWinnerReveal] = useState(() => initialSync.winnerReveal || null);
+  const [winnerCountdownNow, setWinnerCountdownNow] = useState(() => serverNow());
   const [confettiBurstId, setConfettiBurstId] = useState(() => Number(initialSync.confettiBurstId || 0));
   const lastBurstIdRef = useRef(Number(initialSync.confettiBurstId || 0));
   const [eventStartsAt, setEventStartsAt] = useState(() => initialSync.eventStartsAt ?? null);
@@ -225,7 +227,7 @@ export function ProjectorControl({ ctx }) {
       localAudioRef.current = createProjectorAudio();
     }
     localAudioRef.current.setVolume(volumeRef.current / 100);
-    localAudioRef.current.preloadTracks?.(ALL_BGM_TRACKS);
+    localAudioRef.current.preloadTracks?.([...ALL_BGM_TRACKS, { src: '/sounds/fanfare.mp3' }]);
   }, []);
 
   // Verify each configured BGM MP3 exists in public/audio/ so missing files surface immediately on buttons.
@@ -267,9 +269,10 @@ export function ProjectorControl({ ctx }) {
         settings: d.settings,
         viewOverride,
         forceShowStandings,
+        eventStartsAt,
         now: serverNow()
       }),
-    [d.rounds, d.submissions, d.settings, viewOverride, forceShowStandings, deadlineEpoch]
+    [d.rounds, d.submissions, d.settings, viewOverride, forceShowStandings, eventStartsAt, deadlineEpoch]
   );
   const prevRound4ActiveRef = useRef(previewState.round4Active);
 
@@ -310,6 +313,7 @@ export function ProjectorControl({ ctx }) {
     if (sync.updatedAt) lastSyncAtRef.current = sync.updatedAt;
     if (sync.viewOverride) setViewOverride(sync.viewOverride);
     if ('forceShowStandings' in sync) setForceShowStandings(Boolean(sync.forceShowStandings));
+    if ('rulesCollapsed' in sync) setRulesCollapsed(Boolean(sync.rulesCollapsed));
     if (typeof sync.volume === 'number') {
       const pct = Math.max(0, Math.min(100, Math.round(sync.volume * 100)));
       if (pct > 0) prevVolumeRef.current = pct;
@@ -350,6 +354,7 @@ export function ProjectorControl({ ctx }) {
       ...existing,
       viewOverride,
       forceShowStandings,
+      rulesCollapsed,
       volume: volume > 0 ? volume / 100 : (prevVolumeRef.current || 80) / 100,
       muted: volume === 0,
       missionPassed,
@@ -360,16 +365,16 @@ export function ProjectorControl({ ctx }) {
       activeBgmTrack,
       timerSync: previewState.timerRound
         ? {
-            roundId: previewState.timerRound.id,
-            status: previewState.timerRound.status,
-            endsAt: currentClock.endsAt,
-            remainingSeconds: currentClock.remainingSeconds,
-            updatedAt: currentNow
-          }
+          roundId: previewState.timerRound.id,
+          status: previewState.timerRound.status,
+          endsAt: currentClock.endsAt,
+          remainingSeconds: currentClock.remainingSeconds,
+          updatedAt: currentNow
+        }
         : null,
       updatedAt: lastSyncAtRef.current || existing.updatedAt || currentNow
     };
-  }, [activeBgmTrack, confettiBurstId, eventStartsAt, forceShowStandings, missionPassed, previewAlert, previewState.timerRound, viewOverride, volume, winnerReveal]);
+  }, [activeBgmTrack, confettiBurstId, eventStartsAt, forceShowStandings, missionPassed, previewAlert, previewState.timerRound, rulesCollapsed, viewOverride, volume, winnerReveal]);
 
   const snapshotRef = useRef(buildCurrentSyncSnapshot);
   snapshotRef.current = buildCurrentSyncSnapshot;
@@ -564,12 +569,12 @@ export function ProjectorControl({ ctx }) {
     const clock = computeTimerClock(previewState.timerRound, nowTs);
     const nextTimerSync = timerRoundId
       ? {
-          roundId: timerRoundId,
-          status: timerRoundStatus,
-          endsAt: clock.endsAt,
-          remainingSeconds: clock.remainingSeconds,
-          updatedAt: nowTs
-        }
+        roundId: timerRoundId,
+        status: timerRoundStatus,
+        endsAt: clock.endsAt,
+        remainingSeconds: clock.remainingSeconds,
+        updatedAt: nowTs
+      }
       : null;
     const next = writeProjectorSyncState({ timerSync: nextTimerSync }, globalThis.localStorage, nowTs);
     lastSyncAtRef.current = next.updatedAt;
@@ -599,6 +604,17 @@ export function ProjectorControl({ ctx }) {
     } catch {
       window.open('/projector', '_blank');
     }
+  };
+
+  /** Schedules the pre-event/break countdown and switches away from non-clock overrides when idle. */
+  const startEventCountdown = (targetMs) => {
+    setEventStartsAt(targetMs);
+    if (!previewState.openRound && viewOverride !== 'auto' && viewOverride !== 'timer') {
+      setViewOverride('auto');
+      commitSyncPatch({ eventStartsAt: targetMs, viewOverride: 'auto' });
+      return;
+    }
+    commitSyncPatch({ eventStartsAt: targetMs });
   };
 
   const handleVolumeChange = (nextPct) => {
@@ -717,7 +733,7 @@ export function ProjectorControl({ ctx }) {
         finaleAudio.currentTime = 0;
         finaleAudio.volume = Math.max(0, Math.min(1, volume / 100));
         localMissionAudioRef.current = finaleAudio;
-        finaleAudio.play()?.catch?.(() => {});
+        finaleAudio.play()?.catch?.(() => { });
       } catch { /* ignore */ }
     }
   }, [commitSyncPatch, connected, stopLocalMissionAudio, topWinner, volume]);
@@ -912,11 +928,36 @@ export function ProjectorControl({ ctx }) {
     };
   }, [autoTriggerLast30s, liveOpenRoundClosesAt, liveOpenRoundId, showAudioStatus, volume]);
 
+  const winnerRevealAt = Number(winnerReveal?.revealAt || 0);
+  const winnerCountdownMsLeft = winnerReveal && winnerRevealAt > winnerCountdownNow ? winnerRevealAt - winnerCountdownNow : 0;
+  const winnerCountdownSecs = winnerCountdownMsLeft > 0 ? Math.max(1, Math.ceil(winnerCountdownMsLeft / 1000)) : 0;
+
+  useEffect(() => {
+    if (!winnerRevealAt || winnerRevealAt <= serverNow()) {
+      setWinnerCountdownNow(serverNow());
+      return undefined;
+    }
+    setWinnerCountdownNow(serverNow());
+    const id = window.setInterval(() => {
+      const cur = serverNow();
+      setWinnerCountdownNow(cur);
+      if (cur >= winnerRevealAt) {
+        window.clearInterval(id);
+      }
+    }, 200);
+    return () => window.clearInterval(id);
+  }, [winnerRevealAt]);
+
   const handleFanfare = useCallback(() => {
     if (winnerReveal) {
+      const stillCounting = Number(winnerReveal.revealAt || 0) > serverNow();
       if (
         typeof window !== 'undefined' &&
-        !window.confirm('Clear Winner Reveal and return the projector to the normal stage?')
+        !window.confirm(
+          stillCounting
+            ? 'Cancel the Winner Reveal countdown and return the projector to the normal stage?'
+            : 'Clear Winner Reveal and return the projector to the normal stage?'
+        )
       ) {
         return;
       }
@@ -929,21 +970,26 @@ export function ProjectorControl({ ctx }) {
     const targetName = topWinner.teamName || 'Rank #1 Team';
     if (
       typeof window !== 'undefined' &&
-      !window.confirm(`Reveal Rank #1 Winner (${targetName}) with Fanfare audio & confetti on the projector stage?`)
+      !window.confirm(`Start 10s Winner Reveal countdown for Rank #1 (${targetName}) with Midnight City drop & confetti?`)
     ) {
       return;
     }
+    const startedAt = serverNow();
+    const countdownMs = 10500;
     const payload = {
       teamName: targetName,
       score: topWinner.score,
       hasScore: topWinner.hasScore,
       tied: Boolean(topWinner.tied),
       members: topWinner.members || [],
-      at: serverNow()
+      at: startedAt,
+      revealAt: startedAt + countdownMs,
+      countdownMs
     };
     setActiveBgmTrack(null);
+    setWinnerCountdownNow(startedAt);
     setWinnerReveal(payload);
-    flashCue('fanfare', 6000);
+    flashCue('fanfare', 12500);
     commitSyncPatch({ winnerReveal: payload, activeBgmTrack: null }, { type: 'WINNER_REVEAL', winner: payload });
     if (!connected) {
       showAudioStatus(STAGE_AUDIO_HINT);
@@ -1059,16 +1105,22 @@ export function ProjectorControl({ ctx }) {
 
   const onAirModeLabel = missionPassed
     ? 'Mission Passed'
-    : winnerReveal
-      ? 'Winner Reveal'
-      : redAlertActive
-        ? 'Red Alert'
-        : viewOverride === 'auto'
-          ? `Auto (${previewState.activeView})`
-          : `Pinned (${previewState.activeView})`;
+    : winnerCountdownSecs > 0
+      ? `Winner in ${winnerCountdownSecs}s`
+      : winnerReveal
+        ? 'Winner Reveal'
+        : redAlertActive
+          ? 'Red Alert'
+          : viewOverride === 'auto'
+            ? `Auto (${previewState.activeView})`
+            : `Pinned (${previewState.activeView})`;
 
   const roundChoices = d.rounds.length ? d.rounds : ROUNDS;
-  const parsedMinutes = Math.max(1, Math.min(120, Math.round(Number(minutesInput) || controlRound?.duration_minutes || 15)));
+  const rawMinutes = String(minutesInput ?? '').trim();
+  const parsedRawMinutes = Number(rawMinutes);
+  const parsedMinutes = rawMinutes !== '' && Number.isFinite(parsedRawMinutes)
+    ? Math.max(1, Math.min(120, Math.round(parsedRawMinutes)))
+    : (controlRound?.duration_minutes || 15);
   const extendBy = async (deltaMins) => {
     if (!controlRound) return;
     const currentRemainingMins = Math.ceil(computeRemainingMs(controlRound, serverNow()) / 60000);
@@ -1116,41 +1168,64 @@ export function ProjectorControl({ ctx }) {
             </span>
           </div>
 
-          {isHost && (
+          <div className="pc-onair-actions" style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
             <button
               type="button"
               className="pc-btn-ghost"
-              disabled={saving}
-              onClick={async () => {
-                const currentlyHidden = previewState.hideStandings;
-                if (currentlyHidden) {
-                  setForceShowStandings(true);
-                  commitSyncPatch({ forceShowStandings: true });
-                  if (!d.settings.leaderboard_visible) {
-                    await act(
-                      () => api.updateSettings({ leaderboard_visible: true }),
-                      previewState.round4Active
-                        ? 'Standings manually shown on stage for Round 4.'
-                        : 'Leaderboard is now visible.'
-                    );
-                  }
-                } else {
-                  setForceShowStandings(false);
-                  commitSyncPatch({ forceShowStandings: false });
-                  if (!previewState.round4Active && d.settings.leaderboard_visible) {
-                    await act(
-                      () => api.updateSettings({ leaderboard_visible: false }),
-                      'Leaderboard hidden from stage and students.'
-                    );
-                  }
-                }
+              aria-label="Toggle Round Rules on stage"
+              aria-expanded={!rulesCollapsed}
+              onClick={() => {
+                const next = !rulesCollapsed;
+                setRulesCollapsed(next);
+                commitSyncPatch({ rulesCollapsed: next }, { type: 'SET_RULES_COLLAPSED', collapsed: next });
               }}
             >
-              {previewState.hideStandings ? <Eye size={15} weight="duotone" /> : <EyeSlash size={15} weight="duotone" />}
-              <span>{previewState.hideStandings ? 'Show standings' : 'Hide standings'}</span>
+              <span>{rulesCollapsed ? 'Show stage rules' : 'Collapse stage rules'}</span>
             </button>
-          )}
+
+            {isHost && (
+              <button
+                type="button"
+                className="pc-btn-ghost"
+                disabled={saving}
+                onClick={async () => {
+                  const currentlyHidden = previewState.hideStandings;
+                  if (currentlyHidden) {
+                    setForceShowStandings(true);
+                    commitSyncPatch({ forceShowStandings: true });
+                    if (!d.settings.leaderboard_visible) {
+                      await act(
+                        () => api.updateSettings({ leaderboard_visible: true }),
+                        previewState.round4Active
+                          ? 'Standings manually shown on stage for Round 4.'
+                          : 'Leaderboard is now visible.'
+                      );
+                    }
+                  } else {
+                    setForceShowStandings(false);
+                    commitSyncPatch({ forceShowStandings: false });
+                    if (!previewState.round4Active && d.settings.leaderboard_visible) {
+                      await act(
+                        () => api.updateSettings({ leaderboard_visible: false }),
+                        'Leaderboard hidden from stage and students.'
+                      );
+                    }
+                  }
+                }}
+              >
+                {previewState.hideStandings ? <Eye size={15} weight="duotone" /> : <EyeSlash size={15} weight="duotone" />}
+                <span>{previewState.hideStandings ? 'Show standings' : 'Hide standings'}</span>
+              </button>
+            )}
+          </div>
         </div>
+        {viewOverride === 'leaderboard' && previewState.hideStandings && (
+          <p className="hint" style={{ marginTop: 10 }}>
+            {previewState.round4Active
+              ? 'Round 4 is active — standings are hidden until Round 4 closes or you click Show standings.'
+              : 'Standings are currently hidden — stage shows Suspense until you click Show standings.'}
+          </p>
+        )}
       </section>
 
       <div className="pc-sticky-mode-pill">
@@ -1175,7 +1250,7 @@ export function ProjectorControl({ ctx }) {
             onSubmit={(e) => {
               e.preventDefault();
               const raw = countdownInput.trim();
-              const base = Date.now();
+              const base = serverNow();
               let target = null;
               const hhmm = /^(\d{1,2}):(\d{2})$/.exec(raw);
               if (hhmm) {
@@ -1189,13 +1264,14 @@ export function ProjectorControl({ ctx }) {
                 }
               } else {
                 const mins = Number(raw);
-                if (Number.isFinite(mins) && mins > 0) {
+                if (Number.isFinite(mins) && mins > 0 && mins <= 1440) {
                   target = base + Math.round(mins * 60_000);
                 }
               }
               if (target) {
-                setEventStartsAt(target);
-                commitSyncPatch({ eventStartsAt: target });
+                startEventCountdown(target);
+              } else {
+                showAudioStatus('Enter countdown minutes (1–1440) or HH:MM time.');
               }
             }}
           >
@@ -1206,10 +1282,8 @@ export function ProjectorControl({ ctx }) {
                   type="button"
                   className="pc-btn-ghost"
                   onClick={() => {
-                    const target = Date.now() + m * 60_000;
                     setCountdownInput(String(m));
-                    setEventStartsAt(target);
-                    commitSyncPatch({ eventStartsAt: target });
+                    startEventCountdown(serverNow() + m * 60_000);
                   }}
                 >
                   {m}m
@@ -1240,13 +1314,6 @@ export function ProjectorControl({ ctx }) {
             </button>
           </form>
         </div>
-        {viewOverride === 'leaderboard' && previewState.hideStandings && (
-          <p className="hint" style={{ marginTop: 10 }}>
-            {previewState.round4Active
-              ? 'Round 4 is active — standings are hidden until Round 4 closes or you click Show standings.'
-              : 'Standings are currently hidden — stage shows Suspense until you click Show standings.'}
-          </p>
-        )}
       </section>
 
       <section className="pc-card pc-round-sync" aria-label="Round and timer sync">
@@ -1261,7 +1328,7 @@ export function ProjectorControl({ ctx }) {
             </div>
             <small className="muted">
               {previewState.timerRound
-                ? `Stage timer (${previewState.timerRound.name}): ${previewState.timerSubmittedCount} / ${d.teams.length} teams submitted`
+                ? `Stage timer (${previewState.timerRound.name}): ${previewState.timerSubmittedCount} / ${d.teams.length} team${d.teams.length === 1 ? '' : 's'} submitted`
                 : 'Matches the live stage countdown clock.'}
             </small>
           </div>
@@ -1442,7 +1509,13 @@ export function ProjectorControl({ ctx }) {
                     <Trophy size={20} weight="duotone" />
                     <span className="pc-tile-text">
                       <b>Winner Reveal</b>
-                      <small>{winnerReveal ? 'Live on stage — click to clear' : 'Champions + fanfare'}</small>
+                      <small>
+                        {winnerCountdownSecs > 0
+                          ? `Revealing in ${winnerCountdownSecs}s — click to cancel`
+                          : winnerReveal
+                            ? 'Live on stage — click to clear'
+                            : '10s countdown · Beat drop'}
+                      </small>
                     </span>
                   </span>
                   <div className="pc-tile-winner-actions">
@@ -1629,6 +1702,7 @@ export function ProjectorControl({ ctx }) {
             previewMode
             previewViewOverride={viewOverride}
             previewForceShowStandings={forceShowStandings}
+            previewRulesCollapsed={rulesCollapsed}
             previewRedAlert={previewAlert}
             previewCue={activeCue}
             previewMissionPassed={missionPassed}

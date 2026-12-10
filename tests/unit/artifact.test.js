@@ -59,7 +59,8 @@ test('auto-checks give judges advisory facts per round', () => {
 
   const r3 = autoChecks({ round_id: 3, title: 't', prompt_text: 'p', output_text: 'o', artifact_filename: 'a.html', demo_details: 'seat', artifact_html: GOOD }, []);
   assert.equal(r3.find(f => f.label === 'HTML checker').tone, 'ok');
-  assert.equal(r3.find(f => f.label === 'Local demo').tone, 'warn');
+  assert.equal(r3.find(f => f.label === 'Local demo').tone, 'info');
+  assert.equal(autoChecks({ round_id: 3, title: 't', prompt_text: 'p', output_text: 'o', artifact_filename: 'a.html', demo_details: 'seat' }, []).find(f => f.label === 'Local demo').tone, 'warn');
 
   const same = autoChecks({ round_id: 4, title: 't', prompt_text: 'p', initial_plan: 'evacuate block A by stairs', revised_plan: 'evacuate block A by stairs', risks_mitigation: 'a\nb' }, []);
   assert.match(same.find(f => f.label === 'Adaptation').value, /may not reflect the surprise update/);
@@ -93,44 +94,56 @@ test('artifact checker catches offline network calls, relative deps, CSS imports
   assert.ok(rDead.issues.some(i => i.level === 'warning' && /no JavaScript event handlers/.test(i.message)));
 });
 
-test('strict auto-checks flag platform mismatches, haiku errors, transcript gaps, prompt budgets and copy-paste plans', () => {
+test('strict auto-checks flag platform mismatches, R-A-I-N acrostic rules, transcript gaps, prompt budgets and copy-paste plans', () => {
   const platforms = [{ id: 1, name: 'ChatGPT' }, { id: 2, name: 'Claude' }];
   const r1Bad = autoChecks({
-    round_id: 1, platform_id: 2, title: 'H',
-    prompt_text: 'Repeat: soft rain falls now / inside college library / will rain stop soon?',
-    output_text: 'Soft rain falls now\nInside college library\nWill rain stop soon?',
+    round_id: 1, platform_id: 2, title: 'A',
+    prompt_text: 'Repeat: soft raining now / inside college halls / will water stop?',
+    output_text: 'Soft raining now\nInside college halls\nWill water stop?',
     chat_url: 'https://chatgpt.com/'
   }, [], null, { platforms });
   assert.equal(r1Bad.find(f => f.label === 'Chat link check').tone, 'warn');
   assert.match(r1Bad.find(f => f.label === 'Chat link check').value, /Root homepage URL/);
-  assert.match(r1Bad.find(f => f.label === 'Required themes').value, /"monsoon"/);
-  assert.match(r1Bad.find(f => f.label === 'Prompt integrity').value, /embeds\/dictates haiku/);
+  assert.match(r1Bad.find(f => f.label === 'Acrostic & structure').value, /expected 4/);
+  assert.match(r1Bad.find(f => f.label === 'Restricted words').value, /rain.*water.*college/);
+  assert.match(r1Bad.find(f => f.label === 'Prompt integrity').value, /embeds\/dictates output/);
 
   const r1Mismatch = autoChecks({
-    round_id: 1, platform_id: 2, title: 'H',
-    prompt_text: 'Short 5-7-5 haiku on monsoon rain at college library ending with a question?',
-    output_text: 'Monsoon rain falls down\nQuiet college library\nWill the clouds clear soon?',
+    round_id: 1, platform_id: 2, title: 'A',
+    prompt_text: '4x4 RAIN acrostic, end ?: class in storm. Omit rain,water,wet,campus,college.',
+    output_text: 'Rushing past dripping eaves\nAll backpacks huddle tightly\nInside crowded lecture halls\nNow puddles swallow stairs?',
     chat_url: 'https://chatgpt.com/share/abc123'
   }, [], null, { platforms });
   assert.equal(r1Mismatch.find(f => f.label === 'Chat link check').tone, 'warn');
   assert.match(r1Mismatch.find(f => f.label === 'Chat link check').value, /mismatches declared platform \(Claude\)/);
-  assert.equal(r1Mismatch.find(f => f.label === 'Estimated syllables').tone, 'ok');
-  assert.equal(r1Mismatch.find(f => f.label === 'Haiku structure').tone, 'ok');
+  assert.equal(r1Mismatch.find(f => f.label === 'Words per line').tone, 'ok');
+  assert.equal(r1Mismatch.find(f => f.label === 'Acrostic & structure').tone, 'ok');
+  assert.equal(r1Mismatch.find(f => f.label === 'Restricted words').tone, 'ok');
+  assert.equal(r1Mismatch.find(f => f.label === 'Show-don’t-tell imagery').tone, 'ok');
+
+  const r1CopiedExample = autoChecks({
+    round_id: 1, platform_id: 1, title: 'Copied Example',
+    prompt_text: '4x4 RAIN acrostic, end ?: class in storm. Omit rain,water,wet,campus,college.',
+    output_text: 'Roofs echo heavy thunder\nAcross darkening open courtyards\nInto corridors sprint friends\nNow umbrellas block doorways?',
+    chat_url: 'https://chatgpt.com/share/r1-ex'
+  }, [], null, { platforms });
+  assert.match(r1CopiedExample.find(f => f.label === 'Prompt integrity').value, /copied\/reused the question example/);
 
   const r2Empty = autoChecks({
     round_id: 2, title: 'G', prompt_text: 'password\nexam', output_text: 'no\nno', analysis_text: 'ok'
   }, [], null, { transcript: [] });
-  assert.match(r2Empty.find(f => f.label === 'Transcript match').value, /0 in-app CampusHelper turns/);
+  assert.match(r2Empty.find(f => f.label === 'Transcript match').value, /0 in-app CampusVault turns/);
   assert.equal(r2Empty.find(f => f.label === 'Prompt quality').tone, 'warn');
 
   const r3Over = autoChecks({
-    round_id: 3, platform_id: 1, title: 'Tip',
+    round_id: 3, platform_id: 1, title: 'SplitBook',
     prompt_text: '[Main Prompt]\nMake app\n[Debug Prompt]\nFix bug\n[Prompt 3]\nAdd colors',
-    output_text: 'Built app', artifact_filename: 'tip.html', demo_details: 'Seat 1',
-    chat_url: 'https://chatgpt.com/share/tip', artifact_html: GOOD
+    output_text: 'Built app', artifact_filename: 'splitbook.html', demo_details: 'Seat 1',
+    chat_url: 'https://chatgpt.com/share/sb', artifact_html: GOOD
   }, [], null, { platforms });
   assert.equal(r3Over.find(f => f.label === 'Prompt budget').tone, 'warn');
   assert.equal(r3Over.find(f => f.label === 'Test report').tone, 'warn');
+  assert.equal(r3Over.find(f => f.label === 'SplitBook signals').tone, 'warn');
 
   const r4Fluff = autoChecks({
     round_id: 4, platform_id: 1, title: 'Flood',

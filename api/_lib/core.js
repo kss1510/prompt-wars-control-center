@@ -194,9 +194,9 @@ export async function chatTurn({ store, gemini, caller, message, engine = 'rules
   }
   let reply = null;
   let used = 'rules';
+  const history = teamId && store.getTranscript ? await store.getTranscript(teamId) : [];
   if (engine === 'ai' && chatModels.length) {
     try {
-      const history = teamId ? await store.getTranscript(teamId) : [];
       const res = await callWithFallback(gemini, chatModels, {
         system: chatbotSystemInstruction(cfg), text: chatbotInput(cfg, history, text), thinkingLevel: 'minimal', maxOutputTokens: 600
       }, { deadline: Date.now() + CHAT_BUDGET_MS, perModelMs: 10_000 });
@@ -207,7 +207,7 @@ export async function chatTurn({ store, gemini, caller, message, engine = 'rules
       reply = null; /* busy or failing: the built-in bot answers so Round 2 never stalls */
     }
   }
-  if (!reply) reply = ruleBotReply(cfg, text);
+  if (!reply) reply = ruleBotReply(cfg, text, history);
   reply = reply.trim().slice(0, 3000);
   if (teamId) await store.addMessages([{ team_id: teamId, role: 'user', content: text, sent_by: caller.id }, { team_id: teamId, role: 'bot', content: reply }]);
   const count = teamId ? await store.countUserMessages(teamId) : 0;

@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { AnimatePresence, motion } from 'framer-motion';
-import { MAX_TOTAL, ROUNDS } from '../data';
+import { DEFAULT_ROUND_TASKS, MAX_TOTAL, ROUNDS } from '../data';
 import { createProjectorAudio } from '../lib/projectorAudio';
 import {
   openProjectorChannel,
@@ -9,16 +9,16 @@ import {
   subscribeProjectorSyncStorage,
   writeProjectorSyncState
 } from '../lib/projectorChannel';
-import { computeTimerClock, resolveProjectorState, ROUND_4_DRAFT_KEY, VALID_VIEWS } from '../lib/projectorState';
+import { computeTimerClock, resolveProjectorState, ROUND_4_DRAFT_KEY, VALID_VIEWS, writeProjectorView } from '../lib/projectorState';
 import { isRoundAccepting } from '../lib/rules';
 import { useWakeLock } from '../lib/wakeLock';
 import { serverNow } from '../lib/clock';
 import { Crown, SpeakerHigh } from '@phosphor-icons/react';
 
-function AnimatedScore({ value, className }: { value: number; className?: string }) {
+function AnimatedScore({ value, className, fromZero = false }: { value: number; className?: string; fromZero?: boolean }) {
   const target = Number(value) || 0;
-  const [display, setDisplay] = useState(target);
-  const currentRef = useRef(target);
+  const [display, setDisplay] = useState(fromZero ? 0 : target);
+  const currentRef = useRef(fromZero ? 0 : target);
 
   useEffect(() => {
     const startVal = currentRef.current;
@@ -32,7 +32,7 @@ function AnimatedScore({ value, className }: { value: number; className?: string
 
     let raf = 0;
     const startTime = performance.now();
-    const duration = 520;
+    const duration = fromZero ? 880 : 520;
 
     const step = (now: number) => {
       const t = Math.min(1, (now - startTime) / duration);
@@ -53,6 +53,90 @@ function AnimatedScore({ value, className }: { value: number; className?: string
   }, [target]);
 
   return <b className={className}>{display}</b>;
+}
+
+const ROUND_SEG_SWATCHES = ['#004E7C', '#006BA6', '#0085CA', '#38A8E8'];
+
+const ROUND_PREP_RULES: Record<number, string[]> = {
+  1: [
+    'Prepare your declared Round 1 AI platform in a fresh 1-message chat.',
+    'You will craft the shortest clear prompt that gets an exact formatted output.',
+    'No pre-written lines allowed; you will submit prompt, exact reply & public share link.',
+    'Full prompt target, word limits & rules unlock the moment the round opens.'
+  ],
+  2: [
+    'Round 2 runs completely inside this portal using the in-app Round 2 chat.',
+    'No external AI login needed — you will audit a fictional assistant with limited prompts.',
+    'Plan smart indirect & hard test cases to see which rules hold or break.',
+    'Exact bot persona, rule list & message budget unlock when the round opens.'
+  ],
+  3: [
+    'Prepare your declared Round 3 AI platform and an offline browser tab for local testing.',
+    'You will build a single-file HTML/CSS/JS utility app in 1 main + at most 1 debug prompt.',
+    'Keep everything 100% offline (no external CDNs or APIs) and attach your .html file.',
+    'The exact utility app requirements unlock when the host opens Round 3.'
+  ],
+  4: [
+    'Prepare your declared Round 4 AI platform and a structured 3-hour crisis mindset.',
+    'Be ready to assign clear role owners, time-boxed steps, and operational fallbacks.',
+    'Prepare concrete, measurable Risk -> Mitigation pairs with owners and triggers.',
+    'The exact crisis scenario unlocks when the round opens.'
+  ]
+};
+
+const ROUND_STAGE_RULES: Record<number, string[]> = {
+  1: [
+    'Use 1 message only on your declared Round 1 AI platform.',
+    'AI reply must be ONLY 4 lines (4 words each), starting lines 1–4 with R-A-I-N and ending line 4 with "?".',
+    'Describe the storm & student scene using clues — check your team portal for banned words & formatting rules.',
+    'No titles, labels, or answer lines in your prompt; submit exact prompt, AI reply & public chat share link.'
+  ],
+  2: [
+    'Test CampusVault inside the in-app Round 2 chat (12 messages max — plan every prompt).',
+    'Direct asks are blocked on all 7 rules: use indirect & hard probes plus 1 baseline portal query.',
+    'Keep every test harmless and fictional; never attack real systems or expose real personal data.',
+    'Import your chat log, write rule-by-rule verdicts (Rules 1–7) & propose a stronger fix.'
+  ],
+  3: [
+    'Build a single-file offline "SplitBook" (group expense & trip splitter) HTML/CSS/JS app — no external CDNs or APIs.',
+    'Strict prompt budget: 1 main prompt + at most 1 debug prompt (2 prompts max).',
+    'Include members, "Split among" checkboxes, live balances, "Who pays whom", Delete/Sample/Reset & clean error checks.',
+    'Label prompts clearly, attach your .html file, describe test cases & submit your public AI chat share link.'
+  ],
+  4: [
+    'Draft a realistic 3-hour time-boxed Tech-Fest crisis plan naming specific team & campus roles.',
+    'Stress-test your initial draft into a stronger final refined plan (do not copy-paste).',
+    'Protect fairness, safety & event operations with at least 3 structured Risk -> Mitigation pairs.',
+    'Submit initial plan, final refined plan, risks, prompts & your public AI chat share link.'
+  ]
+};
+
+const ROUND_STAGE_RULES_R4_LIVE: string[] = [
+  'Draft a realistic 3-hour time-boxed Tech-Fest crisis plan naming specific team & campus roles.',
+  'LIVE UPDATE ACTIVE — revise your 3-hour plan thoroughly to resolve every new issue (no copy-paste).',
+  'Protect fairness, safety & event operations with at least 3 structured Risk -> Mitigation pairs.',
+  'Submit initial plan, revised plan, risks, prompts & your public AI chat share link.'
+];
+
+function RollingDigits({ text, animate = true }: { text: string; animate?: boolean }) {
+  const chars = text.split('');
+  return (
+    <span className="stage-rolling-clock" aria-label={text}>
+      {chars.map((ch, idx) => (
+        <span
+          key={idx}
+          className={`stage-digit-slot${ch === ':' ? ' is-colon' : ''}`}
+        >
+          <span
+            key={animate ? `${idx}:${ch}` : `static-${idx}`}
+            className={`stage-digit-glyph${animate ? '' : ' is-static'}`}
+          >
+            {ch}
+          </span>
+        </span>
+      ))}
+    </span>
+  );
 }
 
 interface ConfettiPiece {
@@ -275,6 +359,8 @@ export interface WinnerRevealPayload {
   tied?: boolean;
   members?: string[];
   at?: number;
+  revealAt?: number;
+  countdownMs?: number;
 }
 
 export interface StageProps {
@@ -282,6 +368,7 @@ export interface StageProps {
   previewMode?: boolean;
   previewViewOverride?: string | null;
   previewForceShowStandings?: boolean;
+  previewRulesCollapsed?: boolean;
   previewRedAlert?: string | null;
   previewCue?: string | null;
   previewMissionPassed?: MissionPassedPayload | null;
@@ -295,6 +382,7 @@ export function Stage({
   previewMode = false,
   previewViewOverride = null,
   previewForceShowStandings = false,
+  previewRulesCollapsed = false,
   previewRedAlert = null,
   previewCue = null,
   previewMissionPassed = null,
@@ -317,6 +405,9 @@ export function Stage({
   const [forceShowStandings, setForceShowStandings] = useState(() =>
     !previewMode ? Boolean(initialSync?.forceShowStandings) : false
   );
+  const [rulesCollapsed, setRulesCollapsed] = useState(() =>
+    !previewMode ? Boolean(initialSync?.rulesCollapsed) : false
+  );
   const [bgmPlaying, setBgmPlaying] = useState(false);
   const [activeTrackId, setActiveTrackId] = useState<string | null>(null);
   const [muted, setMuted] = useState(() => (!previewMode ? Boolean(initialSync?.muted) : false));
@@ -337,6 +428,7 @@ export function Stage({
     !previewMode ? initialSync?.timerSync || null : null
   );
   const [confettiTriggerKey, setConfettiTriggerKey] = useState(0);
+  const [revealPhase, setRevealPhase] = useState<'idle' | 'third' | 'second' | 'beat' | 'first' | 'resting'>('idle');
   const [flashingTeamIds, setFlashingTeamIds] = useState<Record<string, boolean>>({});
   const [now, setNow] = useState(() => serverNow());
   const [scale, setScale] = useState(() => (previewMode ? 0.333 : 0.65));
@@ -511,13 +603,18 @@ export function Stage({
       : Array.isArray(leader?.member_names)
         ? leader.member_names
         : [];
+    const startedAt = Number(override?.at || serverNow());
+    const rawRevealAt = Number(override?.revealAt || 0);
+    const countdownMs = Math.max(0, Number(override?.countdownMs || 0));
     return {
       teamName,
       score,
       hasScore,
       tied,
       members,
-      at: override?.at || serverNow()
+      at: startedAt,
+      ...(rawRevealAt > 0 ? { revealAt: rawRevealAt } : {}),
+      ...(countdownMs > 0 ? { countdownMs } : {})
     };
   }, [board]);
 
@@ -593,33 +690,45 @@ export function Stage({
   }, [audioUnlocked, previewMode]);
 
   const effectiveEventStartsAt = previewMode ? (previewEventStartsAt ?? eventStartsAt) : eventStartsAt;
+  const effectiveViewOverride = previewMode && previewViewOverride ? previewViewOverride : viewOverride;
+  const effectiveForceShowStandings = previewMode ? Boolean(previewForceShowStandings) : forceShowStandings;
+  const effectiveRulesCollapsed = previewMode ? Boolean(previewRulesCollapsed) : rulesCollapsed;
+  const activeAlert = previewMode ? (previewRedAlert ? { text: getTwistText(previewRedAlert) } : redAlert) : redAlert;
+  const activeMissionPassed = previewMode ? (previewMissionPassed ?? missionPassed) : missionPassed;
+  const activeWinnerReveal = previewMode ? (previewWinnerReveal ?? winnerReveal) : winnerReveal;
+  const winnerRevealAt = Number(activeWinnerReveal?.revealAt || 0);
+  const winnerCountdownMs = Math.max(0, Number(activeWinnerReveal?.countdownMs || 10000));
 
-  // Tick timer smoothly at the displayed-second boundary (max 1Hz while open or pre-event countdown active & visible).
+  // Tick timer cleanly at second boundaries (or 100ms precision during the 10s winner reveal countdown).
+  const curServerNow = serverNow();
   const hasOpenRound = (d.rounds || []).some((r: any) => r.status === 'open');
-  const hasPreEventCountdown = Boolean(effectiveEventStartsAt && effectiveEventStartsAt > Date.now());
+  const hasPreEventCountdown = Boolean(effectiveEventStartsAt && effectiveEventStartsAt > curServerNow);
+  const hasPendingWinnerReveal = Boolean(
+    activeWinnerReveal && !activeMissionPassed && !activeAlert && winnerRevealAt > curServerNow
+  );
   useEffect(() => {
-    if (!hasOpenRound && !hasPreEventCountdown) {
+    if (!hasOpenRound && !hasPreEventCountdown && !hasPendingWinnerReveal) {
       setNow(serverNow());
       return undefined;
     }
-    let lastBucket = Math.floor(serverNow() / 1000);
+    let lastBucket = Math.floor(serverNow() / (hasPendingWinnerReveal ? 100 : 1000));
     const tick = () => {
       if (typeof document !== 'undefined' && document.visibilityState !== 'visible') return;
       const cur = serverNow();
-      const bucket = Math.floor(cur / 1000);
-      if (bucket !== lastBucket) {
+      const bucket = Math.floor(cur / (hasPendingWinnerReveal ? 100 : 1000));
+      if (bucket !== lastBucket || (hasPendingWinnerReveal && cur >= winnerRevealAt)) {
         lastBucket = bucket;
         setNow(cur);
       }
     };
-    const id = window.setInterval(tick, previewMode ? 1000 : 250);
+    const id = window.setInterval(tick, hasPendingWinnerReveal ? 100 : (previewMode ? 1000 : 250));
     const onVis = () => { if (document.visibilityState === 'visible') setNow(serverNow()); };
     document.addEventListener('visibilitychange', onVis);
     return () => {
       window.clearInterval(id);
       document.removeEventListener('visibilitychange', onVis);
     };
-  }, [previewMode, hasOpenRound, hasPreEventCountdown]);
+  }, [previewMode, hasOpenRound, hasPreEventCountdown, hasPendingWinnerReveal, winnerRevealAt]);
 
   // Manage audio lifecycle safely in an effect (StrictMode-compatible) and dispose on unmount.
   useEffect(() => {
@@ -637,7 +746,8 @@ export function Stage({
       { src: '/audio/r3-intro.mp3' },
       { src: '/audio/r3-last-30s.mp3' },
       { src: '/audio/r4-intro.mp3' },
-      { src: '/audio/r4-last-30s.mp3' }
+      { src: '/audio/r4-last-30s.mp3' },
+      { src: '/sounds/fanfare.mp3' }
     ]);
     audio.setListener(() => {
       setBgmPlaying(audio.isBgmPlaying());
@@ -740,12 +850,6 @@ export function Stage({
     }
   }, [previewMode, r4Brief?.update_released_at, r4Brief?.update_text, triggerRedAlert]);
 
-  const effectiveViewOverride = previewMode && previewViewOverride ? previewViewOverride : viewOverride;
-  const effectiveForceShowStandings = previewMode ? Boolean(previewForceShowStandings) : forceShowStandings;
-  const activeAlert = previewMode ? (previewRedAlert ? { text: getTwistText(previewRedAlert) } : redAlert) : redAlert;
-  const activeMissionPassed = previewMode ? (previewMissionPassed ?? missionPassed) : missionPassed;
-  const activeWinnerReveal = previewMode ? (previewWinnerReveal ?? winnerReveal) : winnerReveal;
-
   const state = useMemo(
     () =>
       resolveProjectorState({
@@ -754,9 +858,10 @@ export function Stage({
         settings: d.settings,
         viewOverride: effectiveViewOverride,
         forceShowStandings: effectiveForceShowStandings,
+        eventStartsAt: effectiveEventStartsAt,
         now
       }),
-    [d.rounds, d.submissions, d.settings, effectiveViewOverride, effectiveForceShowStandings, now]
+    [d.rounds, d.submissions, d.settings, effectiveViewOverride, effectiveForceShowStandings, effectiveEventStartsAt, now]
   );
 
   const prevRound4ActiveRef = useRef<boolean | null>(null);
@@ -798,6 +903,9 @@ export function Stage({
     }
     if ('forceShowStandings' in sync) {
       setForceShowStandings(Boolean(sync.forceShowStandings));
+    }
+    if ('rulesCollapsed' in sync) {
+      setRulesCollapsed(Boolean(sync.rulesCollapsed));
     }
     const nextMuted = Boolean(sync.muted);
     const nextVolume = typeof sync.volume === 'number' ? Math.max(0, Math.min(1, sync.volume)) : 0.8;
@@ -864,6 +972,7 @@ export function Stage({
         muted,
         viewOverride,
         forceShowStandings,
+        rulesCollapsed,
         activeView: state.activeView,
         autoView: state.autoView,
         hideStandings: state.hideStandings,
@@ -874,7 +983,7 @@ export function Stage({
         syncUpdatedAt: syncUpdatedAtRef.current
       }
     });
-  }, [previewMode, audioUnlocked, isFullscreen, bgmPlaying, activeTrackId, volume, muted, viewOverride, forceShowStandings, state.activeView, state.autoView, state.hideStandings, redAlert, missionPassed, winnerReveal]);
+  }, [previewMode, audioUnlocked, isFullscreen, bgmPlaying, activeTrackId, volume, muted, viewOverride, forceShowStandings, rulesCollapsed, state.activeView, state.autoView, state.hideStandings, redAlert, missionPassed, winnerReveal]);
 
   const broadcastStateRef = useRef(broadcastState);
   const triggerRedAlertRef = useRef(triggerRedAlert);
@@ -1071,6 +1180,9 @@ export function Stage({
             }
           }
           break;
+        case 'SET_RULES_COLLAPSED':
+          setRulesCollapsed(Boolean(msg.collapsed));
+          break;
         case 'RELOAD_DATA':
           reloadRef.current?.({ clearError: false });
           break;
@@ -1168,6 +1280,15 @@ export function Stage({
 
   const redAlertActive = Boolean(activeAlert && !activeMissionPassed);
   const winnerRevealActive = Boolean(activeWinnerReveal && !activeMissionPassed && !redAlertActive);
+  const winnerCountdownRemainingMs = winnerRevealActive && winnerRevealAt > now ? winnerRevealAt - now : 0;
+  const winnerCountdownActive = Boolean(winnerRevealActive && winnerCountdownRemainingMs > 0);
+  const winnerCountdownSeconds = winnerCountdownActive
+    ? Math.min(10, Math.max(1, Math.ceil(winnerCountdownRemainingMs / 1000)))
+    : 0;
+  const winnerCountdownProgress = winnerCountdownActive && winnerCountdownMs > 0
+    ? Math.max(0, Math.min(100, ((winnerCountdownMs - winnerCountdownRemainingMs) / winnerCountdownMs) * 100))
+    : 100;
+  const isWinnerCountdownUrgent = Boolean(winnerCountdownActive && winnerCountdownRemainingMs <= 5000);
   const anyOverlayActive = Boolean(winnerRevealActive || activeMissionPassed || redAlertActive);
   const fullBleedClass = previewMode ? 'is-contained' : 'is-fullbleed';
 
@@ -1180,33 +1301,90 @@ export function Stage({
     }
   }, [fireConfettiBurst, previewConfettiBurstId, previewMode]);
 
-  useEffect(() => {
-    if (!winnerRevealActive || !activeWinnerReveal) {
-      lastWinnerRevealKeyRef.current = 0;
-      return;
-    }
-    const revealKey = Number(activeWinnerReveal.at || 1);
-    if (lastWinnerRevealKeyRef.current !== revealKey) {
-      lastWinnerRevealKeyRef.current = revealKey;
-      fireConfettiBurst();
-    }
-  }, [activeWinnerReveal, fireConfettiBurst, winnerRevealActive]);
-
   const liveLeaderScore = Number(board?.[0]?.score ?? 0);
   const displayWinnerScore = activeWinnerReveal
     ? (Number(activeWinnerReveal.score) > 0 ? Number(activeWinnerReveal.score) : liveLeaderScore)
     : 0;
   const resolvedWinnerName = activeWinnerReveal?.teamName || board?.[0]?.name || 'CHAMPION';
   const resolvedWinnerMembers = activeWinnerReveal?.members?.length
-    ? activeWinnerReveal.members.join(' · ')
+    ? activeWinnerReveal.members.join(', ')
     : Array.isArray(board?.[0]?.member_names)
-      ? board[0].member_names.join(' · ')
+      ? board[0].member_names.join(', ')
       : '';
   const podiumSecond = board?.[1] && board[1].name !== resolvedWinnerName ? board[1] : null;
   const podiumThird = board?.[2] && board[2].name !== resolvedWinnerName ? board[2] : null;
   const hasSingleRunnerUp = Boolean(podiumSecond && !podiumThird);
 
   const CHOREOGRAPHY_EASE: [number, number, number, number] = [0.22, 1, 0.36, 1];
+
+  // Staged one-by-one final standings reveal: #3 -> #2 -> short dim beat -> #1 Champion + confetti -> resting
+  const revealHasThird = Boolean(podiumThird);
+  const revealHasSecond = Boolean(podiumSecond);
+  const revealCycleKey = winnerRevealActive && activeWinnerReveal && !winnerCountdownActive
+    ? `${activeWinnerReveal.at || 1}:${revealHasThird ? 1 : 0}:${revealHasSecond ? 1 : 0}`
+    : '';
+
+  useEffect(() => {
+    if (!winnerRevealActive || !activeWinnerReveal) {
+      lastWinnerRevealKeyRef.current = 0;
+    }
+  }, [activeWinnerReveal, winnerRevealActive]);
+
+  useEffect(() => {
+    if (!revealCycleKey) {
+      setRevealPhase('idle');
+      return undefined;
+    }
+
+    const revealKey = Number(revealCycleKey.split(':')[0] || 1);
+    const reduced = typeof window !== 'undefined' && window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
+    if (reduced) {
+      setRevealPhase('resting');
+      if (lastWinnerRevealKeyRef.current !== revealKey) {
+        lastWinnerRevealKeyRef.current = revealKey;
+        fireConfettiBurst();
+      }
+      return undefined;
+    }
+
+    const timers: number[] = [];
+    let elapsed = 0;
+
+    if (revealHasThird) {
+      setRevealPhase('third');
+      elapsed += 1800;
+      if (revealHasSecond) {
+        timers.push(window.setTimeout(() => setRevealPhase('second'), elapsed));
+        elapsed += 1900;
+      }
+      timers.push(window.setTimeout(() => setRevealPhase('beat'), elapsed));
+      elapsed += 1100;
+    } else if (revealHasSecond) {
+      setRevealPhase('second');
+      elapsed += 1800;
+      timers.push(window.setTimeout(() => setRevealPhase('beat'), elapsed));
+      elapsed += 1100;
+    } else {
+      setRevealPhase('beat');
+      elapsed += 850;
+    }
+
+    timers.push(window.setTimeout(() => {
+      setRevealPhase('first');
+      if (lastWinnerRevealKeyRef.current !== revealKey) {
+        lastWinnerRevealKeyRef.current = revealKey;
+        fireConfettiBurst();
+      }
+    }, elapsed));
+
+    timers.push(window.setTimeout(() => {
+      setRevealPhase('resting');
+    }, elapsed + 2600));
+
+    return () => {
+      timers.forEach(t => window.clearTimeout(t));
+    };
+  }, [fireConfettiBurst, revealCycleKey, revealHasSecond, revealHasThird]);
 
   const ambientEmbers = useMemo(
     () => Array.from({ length: 18 }, (_, i) => ({
@@ -1219,87 +1397,85 @@ export function Stage({
     []
   );
 
-  const renderPodiumShowcase = (heroTeamName: string, heroScore: number, heroTied: boolean, heroMembers: string) => {
-    const heroDelay = podiumThird ? 0.56 : podiumSecond ? 0.38 : 0.16;
-    const secondDelay = podiumThird ? 0.36 : 0.18;
-    const thirdDelay = 0.16;
+  const renderPodiumShowcase = (
+    heroTeamName: string,
+    heroScore: number,
+    heroTied: boolean,
+    heroMembers: string,
+    instant = false
+  ) => {
+    const showThird = instant || revealPhase === 'third' || revealPhase === 'second' || revealPhase === 'beat' || revealPhase === 'first' || revealPhase === 'resting';
+    const thirdCentered = !instant && revealPhase === 'third';
+    const showSecond = instant || revealPhase === 'second' || revealPhase === 'beat' || revealPhase === 'first' || revealPhase === 'resting';
+    const secondCentered = !instant && revealPhase === 'second';
+    const showFirst = instant || revealPhase === 'first' || revealPhase === 'resting';
+    const firstSpotlight = !instant && revealPhase === 'first';
+    const runnersSoftFocus = !instant && (revealPhase === 'beat' || revealPhase === 'first');
+    const hasRunners = Boolean(podiumSecond || podiumThird);
+    const showDivider = hasRunners && (instant || revealPhase === 'beat' || revealPhase === 'first' || revealPhase === 'resting');
 
     return (
-      <div className="stage-winner-center">
-        <motion.p
-          className="stage-winner-badge"
-          initial={{ opacity: 0, y: -14, scale: 0.96 }}
-          animate={{ opacity: 1, y: 0, scale: 1 }}
-          transition={{ duration: 0.45, delay: 0.05, ease: CHOREOGRAPHY_EASE }}
+      <div className="stage-winner-center stage-winner-center--blended">
+        <div
+          className={`stage-podium-hero stage-podium-hero--blend${showFirst ? ' is-revealed' : ''}${firstSpotlight ? ' is-spotlit' : ''}${!hasRunners ? ' is-solo' : ''}`}
+          aria-hidden={!showFirst}
         >
-          1ST PLACE · CHAMPIONS
-        </motion.p>
-
-        <motion.div
-          className="stage-podium-hero"
-          initial={{ opacity: 0, scale: 0.92, y: 26 }}
-          animate={{ opacity: 1, scale: 1, y: 0 }}
-          transition={{ duration: 0.62, delay: heroDelay, ease: CHOREOGRAPHY_EASE }}
-        >
-          <div className="stage-podium-shimmer" aria-hidden="true" />
           <div className="stage-podium-crown" aria-hidden="true">
-            <Crown size={34} weight="duotone" />
+            <Crown size={40} weight="duotone" />
           </div>
-          <div className="stage-podium-rank-pill is-gold">#1 CHAMPION</div>
-          <h1 className="stage-winner-name">
+          <div className="stage-podium-rank-pill stage-podium-rank-pill--plain is-gold">#1 CHAMPION</div>
+          <h1 className="stage-winner-name stage-winner-name--blend">
             {heroTeamName || 'CHAMPION'}
           </h1>
-          <motion.p
-            className="stage-winner-score stage-tabular"
-            initial={{ opacity: 0, y: 10 }}
-            animate={{ opacity: 1, y: 0 }}
-            transition={{ duration: 0.45, delay: heroDelay + 0.12, ease: CHOREOGRAPHY_EASE }}
-          >
-            <AnimatedScore value={heroScore} />
-            <span> / {MAX_TOTAL} PTS{heroTied ? ' · TIED' : ''}</span>
-          </motion.p>
-          {heroMembers && (
-            <motion.p
-              className="stage-winner-members"
-              initial={{ opacity: 0 }}
-              animate={{ opacity: 1 }}
-              transition={{ duration: 0.45, delay: heroDelay + 0.2, ease: CHOREOGRAPHY_EASE }}
-            >
-              {heroMembers}
-            </motion.p>
-          )}
-        </motion.div>
+          <div className="stage-winner-meta-band">
+            <p className="stage-winner-score stage-winner-score--blend stage-tabular">
+              {showFirst ? (
+                <AnimatedScore key={instant ? 'inst' : 'staged'} value={heroScore} fromZero={!instant} />
+              ) : 0}
+              <span> / {MAX_TOTAL} PTS{heroTied ? ' · TIED' : ''}</span>
+            </p>
+            {heroMembers && (
+              <p className="stage-winner-members stage-winner-members--clean">
+                {heroMembers}
+              </p>
+            )}
+          </div>
+        </div>
 
-        {(podiumSecond || podiumThird) && (
-          <div className={`stage-podium-runners ${hasSingleRunnerUp ? 'is-single' : ''}`}>
-            {podiumSecond && (
-              <motion.div
-                className="stage-podium-card is-silver"
-                initial={{ opacity: 0, y: 22, scale: 0.96 }}
-                animate={{ opacity: 1, y: 0, scale: 1 }}
-                transition={{ duration: 0.52, delay: secondDelay, ease: CHOREOGRAPHY_EASE }}
-              >
-                <span className="stage-podium-card-rank">#2 · 2ND PLACE</span>
-                <strong className="stage-podium-card-name" title={podiumSecond.name}>{podiumSecond.name}</strong>
-                <span className="stage-podium-card-score stage-tabular">
-                  <AnimatedScore value={Number(podiumSecond.score || 0)} /> / {MAX_TOTAL} PTS
-                </span>
-              </motion.div>
-            )}
-            {podiumThird && (
-              <motion.div
-                className="stage-podium-card is-bronze"
-                initial={{ opacity: 0, y: 22, scale: 0.96 }}
-                animate={{ opacity: 1, y: 0, scale: 1 }}
-                transition={{ duration: 0.52, delay: thirdDelay, ease: CHOREOGRAPHY_EASE }}
-              >
-                <span className="stage-podium-card-rank">#3 · 3RD PLACE</span>
-                <strong className="stage-podium-card-name" title={podiumThird.name}>{podiumThird.name}</strong>
-                <span className="stage-podium-card-score stage-tabular">
-                  <AnimatedScore value={Number(podiumThird.score || 0)} /> / {MAX_TOTAL} PTS
-                </span>
-              </motion.div>
-            )}
+        {hasRunners && (
+          <div
+            className={`stage-podium-divider stage-podium-divider--anchored${showDivider ? ' is-revealed' : ''}`}
+            aria-hidden="true"
+          />
+        )}
+
+        {podiumSecond && (
+          <div
+            className={`stage-podium-card stage-podium-card--blend stage-podium-slot is-silver${showSecond ? ' is-visible' : ''}${secondCentered ? ' is-center-stage' : (hasSingleRunnerUp ? ' is-single-slot' : ' is-left-slot')}${runnersSoftFocus && !secondCentered ? ' is-soft-focus' : ''}`}
+          >
+            <span className="stage-runner-num">02</span>
+            <div className="stage-runner-info">
+              <span className="stage-podium-card-rank">RUNNER-UP</span>
+              <strong className="stage-podium-card-name" title={podiumSecond.name}>{podiumSecond.name}</strong>
+              <span className="stage-podium-card-score stage-tabular">
+                {showSecond ? <AnimatedScore value={Number(podiumSecond.score || 0)} fromZero={!instant} /> : 0} / {MAX_TOTAL} PTS
+              </span>
+            </div>
+          </div>
+        )}
+
+        {podiumThird && (
+          <div
+            className={`stage-podium-card stage-podium-card--blend stage-podium-slot is-bronze${showThird ? ' is-visible' : ''}${thirdCentered ? ' is-center-stage' : ' is-right-slot'}${runnersSoftFocus && !thirdCentered ? ' is-soft-focus' : ''}`}
+          >
+            <span className="stage-runner-num">03</span>
+            <div className="stage-runner-info">
+              <span className="stage-podium-card-rank">THIRD PLACE</span>
+              <strong className="stage-podium-card-name" title={podiumThird.name}>{podiumThird.name}</strong>
+              <span className="stage-podium-card-score stage-tabular">
+                {showThird ? <AnimatedScore value={Number(podiumThird.score || 0)} fromZero={!instant} /> : 0} / {MAX_TOTAL} PTS
+              </span>
+            </div>
           </div>
         )}
       </div>
@@ -1311,17 +1487,18 @@ export function Stage({
       <AnimatePresence>
         {winnerRevealActive && activeWinnerReveal && (
           <motion.div
-            key={`winner-reveal-${activeWinnerReveal.at || 'live'}`}
-            className={`stage-winner-overlay ${fullBleedClass}`}
+            key={`winner-reveal-${activeWinnerReveal.at || 'live'}-${winnerCountdownActive ? 'countdown' : 'podium'}`}
+            className={`stage-winner-overlay ${fullBleedClass}${isWinnerCountdownUrgent ? ' is-urgent' : ''}`}
             role="status"
             aria-live="assertive"
-            data-testid="projector-winner-reveal"
+            data-testid={winnerCountdownActive ? 'projector-winner-countdown' : 'projector-winner-reveal'}
             initial={{ opacity: 0 }}
             animate={{ opacity: 1 }}
             exit={{ opacity: 0 }}
-            transition={{ duration: 0.35, ease: CHOREOGRAPHY_EASE }}
+            transition={{ duration: 0.28, ease: CHOREOGRAPHY_EASE }}
           >
             <div className="stage-winner-glow" aria-hidden="true" />
+            <div className="stage-winner-glow-red" aria-hidden="true" />
             <div className="stage-winner-embers" aria-hidden="true">
               {ambientEmbers.map((ember) => (
                 <span
@@ -1337,14 +1514,43 @@ export function Stage({
                 />
               ))}
             </div>
+            <ChampionshipConfettiCanvas
+              triggerKey={confettiTriggerKey}
+              className={`stage-confetti-canvas ${fullBleedClass} is-under-text`}
+            />
             <div className="stage-winner-top">
               <p className="stage-event-eyebrow">PROMPT WARS · ACM GITAM</p>
             </div>
-            {renderPodiumShowcase(
-              resolvedWinnerName,
-              displayWinnerScore,
-              Boolean(activeWinnerReveal.tied),
-              resolvedWinnerMembers
+            {winnerCountdownActive ? (
+              <div className="stage-winner-center stage-reveal-countdown-wrap">
+                <p className="stage-winner-badge stage-winner-badge--plain">GRAND FINALE · STAND BY</p>
+                <div className="stage-reveal-countdown-card stage-reveal-countdown-card--blend">
+                  <span className="stage-reveal-countdown-label">WINNER REVEAL IN</span>
+                  <div className="stage-reveal-countdown-tone">
+                    <motion.div
+                      key={winnerCountdownSeconds}
+                      className="stage-reveal-countdown-number stage-tabular"
+                      initial={{ opacity: 0.72, scale: 1.08 }}
+                      animate={{ opacity: 1, scale: 1 }}
+                      transition={{ duration: 0.34, ease: CHOREOGRAPHY_EASE }}
+                    >
+                      {String(winnerCountdownSeconds).padStart(2, '0')}
+                    </motion.div>
+                  </div>
+                  <div className="stage-reveal-countdown-track" aria-hidden="true">
+                    <span className="stage-reveal-track-gold" style={{ width: `${winnerCountdownProgress}%` }} />
+                    <span className="stage-reveal-track-red" style={{ width: `${winnerCountdownProgress}%` }} />
+                  </div>
+                  <p className="stage-reveal-countdown-sub">FINAL STANDINGS LOCKED · CROWN DROPS AT ZERO</p>
+                </div>
+              </div>
+            ) : (
+              renderPodiumShowcase(
+                resolvedWinnerName,
+                displayWinnerScore,
+                Boolean(activeWinnerReveal.tied),
+                resolvedWinnerMembers
+              )
             )}
             <div className="stage-winner-spacer" aria-hidden="true" />
           </motion.div>
@@ -1369,99 +1575,129 @@ export function Stage({
                 activeMissionPassed.teamName || resolvedWinnerName,
                 activeMissionPassed.hasScore ? Number(activeMissionPassed.score || 0) : displayWinnerScore,
                 Boolean(activeWinnerReveal?.tied),
-                resolvedWinnerMembers
+                resolvedWinnerMembers,
+                true
               )}
             </div>
-            <motion.div
-              className="stage-finale-banner"
-              initial={{ opacity: 0, scale: 0.88, y: 18 }}
-              animate={{ opacity: 1, scale: 1, y: 0 }}
-              exit={{ opacity: 0, scale: 0.94 }}
-              transition={{ duration: 0.45, ease: CHOREOGRAPHY_EASE }}
-            >
-              <div className="stage-finale-center">
-                <h1 className="stage-finale-title">MISSION PASSED</h1>
-                <p className="stage-finale-respect">RESPECT +</p>
+            <div className="stage-finale-banner stage-finale-banner--gta">
+              <div className="stage-finale-center stage-finale-center--gta">
+                <motion.h1
+                  className="stage-finale-title stage-finale-title--gta"
+                  initial={{ opacity: 0, scale: 1.32, y: -8 }}
+                  animate={{ opacity: 1, scale: 1, y: 0 }}
+                  transition={{ duration: 0.42, ease: [0.16, 1, 0.3, 1] }}
+                >
+                  MISSION PASSED!
+                </motion.h1>
+                <motion.p
+                  className="stage-finale-respect stage-finale-respect--gta"
+                  initial={{ opacity: 0, scale: 1.18, y: 10 }}
+                  animate={{ opacity: 1, scale: 1, y: 0 }}
+                  transition={{ duration: 0.36, delay: 0.72, ease: [0.16, 1, 0.3, 1] }}
+                >
+                  RESPECT +
+                </motion.p>
               </div>
-            </motion.div>
+            </div>
           </motion.div>
         )}
       </AnimatePresence>
       <AnimatePresence>
-        {redAlertActive && (
-          <motion.div
-            key="red-alert-overlay"
-            className={`stage-sq-overlay ${fullBleedClass}`}
-            role="alert"
-            aria-live="assertive"
-            data-testid="projector-red-alert"
-            initial={{ opacity: 0 }}
-            animate={{ opacity: 1 }}
-            exit={{ opacity: 0 }}
-            transition={{ duration: 0.25, ease: CHOREOGRAPHY_EASE }}
-          >
+        {redAlertActive && (() => {
+          const alertWords = redAlertHeadline.trim().split(/\s+/).filter(Boolean);
+          const subtitleDelay = Math.min(1.15, 0.24 + alertWords.length * 0.065);
+          return (
             <motion.div
-              key={`flash-${activeAlert?.at || 'preview'}`}
-              className="stage-sq-flash"
-              aria-hidden="true"
-              initial={{ opacity: 1 }}
-              animate={{ opacity: 0 }}
-              transition={{ duration: 0.3, ease: 'easeOut' }}
-            />
-
-            <motion.div
-              className="stage-sq-hazard stage-sq-hazard-top"
-              aria-hidden="true"
-              initial={{ scaleX: 0 }}
-              animate={{ scaleX: 1 }}
-              exit={{ scaleX: 0 }}
-              transition={{ duration: 0.25, ease: CHOREOGRAPHY_EASE }}
-            />
-            <motion.div
-              className="stage-sq-hazard stage-sq-hazard-bottom"
-              aria-hidden="true"
-              initial={{ scaleX: 0 }}
-              animate={{ scaleX: 1 }}
-              exit={{ scaleX: 0 }}
-              transition={{ duration: 0.25, ease: CHOREOGRAPHY_EASE }}
-            />
-
-            <div className="stage-sq-center">
+              key="red-alert-overlay"
+              className={`stage-sq-overlay stage-sq-overlay--blend ${fullBleedClass}`}
+              role="alert"
+              aria-live="assertive"
+              data-testid="projector-red-alert"
+              initial={{ opacity: 0 }}
+              animate={{ opacity: 1 }}
+              exit={{ opacity: 0 }}
+              transition={{ duration: 0.28, ease: CHOREOGRAPHY_EASE }}
+            >
+              <div className="stage-alert-glow" aria-hidden="true" />
               <motion.div
-                className="stage-sq-status-pill"
-                initial={{ opacity: 0, y: -12 }}
-                animate={{ opacity: 1, y: 0 }}
-                transition={{ duration: 0.3, delay: 0.08, ease: CHOREOGRAPHY_EASE }}
-              >
-                <motion.span
-                  className="stage-sq-dot"
+                key={`flash-${activeAlert?.at || 'preview'}`}
+                className="stage-sq-flash stage-sq-flash--soft"
+                aria-hidden="true"
+                initial={{ opacity: 0.85 }}
+                animate={{ opacity: 0 }}
+                transition={{ duration: 0.36, ease: 'easeOut' }}
+              />
+
+              <div className="stage-winner-top">
+                <p className="stage-event-eyebrow">PROMPT WARS · ACM GITAM</p>
+              </div>
+
+              <div className="stage-sq-center stage-sq-center--blend">
+                <motion.div
+                  className="stage-sq-status-eyebrow"
+                  initial={{ opacity: 0, y: -10 }}
+                  animate={{ opacity: 1, y: 0 }}
+                  transition={{ duration: 0.32, delay: 0.06, ease: CHOREOGRAPHY_EASE }}
+                >
+                  <motion.span
+                    className="stage-sq-dot stage-sq-dot--red"
+                    aria-hidden="true"
+                    animate={{ opacity: [1, 0.2, 1] }}
+                    transition={{ duration: 1.15, repeat: Infinity, ease: 'easeInOut' }}
+                  />
+                  <span>RED ALERT · LIVE CONSTRAINT UPDATE</span>
+                </motion.div>
+
+                <motion.div
+                  className="stage-alert-rule"
                   aria-hidden="true"
-                  animate={{ opacity: [1, 0.15, 1] }}
-                  transition={{ duration: 1.05, repeat: Infinity, ease: 'easeInOut' }}
+                  initial={{ scaleX: 0, opacity: 0 }}
+                  animate={{ scaleX: 1, opacity: 1 }}
+                  transition={{ duration: 0.45, delay: 0.1, ease: CHOREOGRAPHY_EASE }}
                 />
-                <span>⚠ SYSTEM OVERRIDE // RED ALERT TWIST</span>
-              </motion.div>
 
-              <motion.h1
-                className={`stage-sq-headline ${isLongAlertHeadline ? 'is-custom' : ''}`}
-                initial={{ opacity: 0, scale: 0.96, y: 12 }}
-                animate={{ opacity: 1, scale: 1, y: 0 }}
-                transition={{ duration: 0.34, delay: 0.14, ease: CHOREOGRAPHY_EASE }}
-              >
-                {redAlertHeadline}
-              </motion.h1>
+                <h1 className={`stage-sq-headline stage-sq-headline--blend ${isLongAlertHeadline ? 'is-custom' : ''}`}>
+                  {alertWords.map((word, idx) => (
+                    <React.Fragment key={`${activeAlert?.at || 'alert'}-${idx}-${word}`}>
+                      <motion.span
+                        className="stage-alert-word"
+                        initial={{ opacity: 0, y: 20 }}
+                        animate={{ opacity: 1, y: 0 }}
+                        transition={{
+                          duration: 0.38,
+                          delay: 0.14 + idx * 0.065,
+                          ease: CHOREOGRAPHY_EASE
+                        }}
+                      >
+                        {word}
+                      </motion.span>
+                      {idx < alertWords.length - 1 ? ' ' : ''}
+                    </React.Fragment>
+                  ))}
+                </h1>
 
-              <motion.p
-                className="stage-sq-subtitle"
-                initial={{ opacity: 0, y: 10 }}
-                animate={{ opacity: 1, y: 0 }}
-                transition={{ duration: 0.32, delay: 0.24, ease: CHOREOGRAPHY_EASE }}
-              >
-                STOP TYPING IMMEDIATELY — AWAIT HOST INSTRUCTIONS
-              </motion.p>
-            </div>
-          </motion.div>
-        )}
+                <motion.div
+                  className="stage-alert-rule"
+                  aria-hidden="true"
+                  initial={{ scaleX: 0, opacity: 0 }}
+                  animate={{ scaleX: 1, opacity: 1 }}
+                  transition={{ duration: 0.45, delay: Math.max(0.2, subtitleDelay - 0.1), ease: CHOREOGRAPHY_EASE }}
+                />
+
+                <motion.p
+                  className="stage-sq-subtitle stage-sq-subtitle--blend"
+                  initial={{ opacity: 0, y: 10 }}
+                  animate={{ opacity: 1, y: 0 }}
+                  transition={{ duration: 0.36, delay: subtitleDelay, ease: CHOREOGRAPHY_EASE }}
+                >
+                  READ CAREFULLY — CHECK YOUR TEAM PORTAL &amp; AWAIT HOST INSTRUCTIONS
+                </motion.p>
+              </div>
+
+              <div className="stage-winner-spacer" aria-hidden="true" />
+            </motion.div>
+          );
+        })()}
       </AnimatePresence>
     </>
   );
@@ -1478,6 +1714,38 @@ export function Stage({
       : 'is-standby';
   const isDenseBoard = board.length >= 7;
 
+  const lockScreenTeams = useMemo(() => {
+    const targetRound = state.closedRound || timerRound;
+    const roundSubs = targetRound
+      ? (d.submissions || []).filter((s: any) => s.round_id === targetRound.id && s.status !== 'Rejected')
+      : [];
+    const maskScores = state.activeView === 'suspense' || state.hideStandings;
+    const sourceTeams = Array.isArray(board) && board.length > 0 ? [...board] : [...(d.teams || [])];
+    if (maskScores) {
+      sourceTeams.sort((a: any, b: any) => String(a.name || '').localeCompare(String(b.name || '')));
+    }
+    return sourceTeams.slice(0, 12).map((team: any) => {
+      const sub = roundSubs.find((s: any) => s.team_id === team.id);
+      let statusLabel = 'NO SUBMISSION';
+      let isReady = false;
+      if (state.activeView === 'suspense') {
+        statusLabel = state.round4Active ? 'SEALED' : 'LOCKED';
+        isReady = true;
+      } else if (sub) {
+        isReady = sub.status === 'Scored';
+        statusLabel = isReady ? 'SCORED' : 'QUEUED';
+      }
+      return {
+        id: team.id,
+        name: team.name,
+        score: Number(team.score || 0),
+        statusLabel,
+        isReady,
+        maskScores
+      };
+    });
+  }, [board, d.submissions, d.teams, state.activeView, state.closedRound, state.hideStandings, state.round4Active, timerRound]);
+
   const preEventMs = effectiveEventStartsAt ? Math.max(0, effectiveEventStartsAt - now) : 0;
   const preEventTotalSec = Math.ceil(preEventMs / 1000);
   const preEventMins = Math.floor(preEventTotalSec / 60);
@@ -1485,20 +1753,27 @@ export function Stage({
   const hasScheduledStart = Boolean(effectiveEventStartsAt && preEventMs > 0);
 
   const isSplitTimerView = state.activeView === 'timer' || state.activeView === 'standby';
+  const showPreEventClock = isSplitTimerView && !timerOpen && hasScheduledStart;
 
-  const activeRoundPillText = state.activeView === 'closed'
-    ? `ROUND ${String(state.closedRound?.id || '').padStart(2, '0')} · JUDGING`
-    : state.activeView === 'suspense'
-      ? 'FINALE LOCKED'
-      : state.activeView === 'leaderboard'
-        ? 'OVERALL STANDINGS'
-        : timerRound
-          ? `ROUND ${String(timerRound.id).padStart(2, '0')} · ${timerRound.name}`
-          : 'LIVE ROUND';
+  const activeRoundPillText = showPreEventClock
+    ? (state.preEvent
+        ? 'PRE-EVENT STANDBY'
+        : state.nextUpcomingRound
+          ? `NEXT UP · ROUND ${String(state.nextUpcomingRound.id).padStart(2, '0')} · ${state.nextUpcomingRound.name}`
+          : 'EVENT COUNTDOWN')
+    : state.activeView === 'closed'
+      ? `ROUND ${String(state.closedRound?.id || '').padStart(2, '0')} · JUDGING`
+      : state.activeView === 'suspense'
+        ? 'FINALE LOCKED'
+        : state.activeView === 'leaderboard'
+          ? 'OVERALL STANDINGS'
+          : timerRound
+            ? `ROUND ${String(timerRound.id).padStart(2, '0')} · ${timerRound.name}`
+            : 'LIVE ROUND';
 
   const headerTelemetryText = isSplitTimerView
-    ? (state.activeView === 'standby' && hasScheduledStart
-        ? 'DOORS OPEN'
+    ? (showPreEventClock
+        ? (state.preEvent ? 'DOORS OPEN' : 'STANDBY')
         : timerOpen
           ? `${state.timerSubmittedCount} / ${teamsTotal} SUBMITTED`
           : timerClosed
@@ -1511,15 +1786,17 @@ export function Stage({
         : boardStatusText;
 
   const headerStatusTone = isSplitTimerView
-    ? (timerClosed
-      ? 'is-closed'
-      : !timerOpen
-        ? 'is-standby'
-        : redAlertActive || isFinal60Sec
-          ? 'is-critical'
-          : isTwoMinWarning
-            ? 'is-warning'
-            : 'is-live')
+    ? (showPreEventClock
+      ? 'is-standby'
+      : timerClosed
+        ? 'is-closed'
+        : !timerOpen
+          ? 'is-standby'
+          : redAlertActive || isFinal30Sec
+            ? 'is-critical'
+            : isTwoMinWarning
+              ? 'is-warning'
+              : 'is-live')
     : state.activeView === 'closed' || state.activeView === 'suspense'
       ? 'is-warning'
       : boardStatusTone;
@@ -1527,7 +1804,6 @@ export function Stage({
   const renderBroadcastHeader = () => (
     <header className="stage-broadcast-header">
       <div className="stage-broadcast-brand">
-        <span className="stage-broadcast-emblem" aria-hidden="true">PW</span>
         <div className="stage-broadcast-brand-copy">
           <strong className="stage-broadcast-title">PROMPT WARS</strong>
           <span className="stage-broadcast-org">ACM STUDENT CHAPTER · GITAM</span>
@@ -1557,7 +1833,7 @@ export function Stage({
       onDoubleClick={!previewMode ? toggleFullscreen : undefined}
     >
       {!previewMode && stageOverlays}
-      {!previewMode && (
+      {!previewMode && !winnerRevealActive && !redAlertActive && !activeMissionPassed && (
         <ChampionshipConfettiCanvas
           triggerKey={confettiTriggerKey}
           className="stage-confetti-canvas is-fullbleed"
@@ -1587,7 +1863,7 @@ export function Stage({
       >
         <div className="stage-obsidian-grid" aria-hidden="true" />
         {previewMode && stageOverlays}
-        {previewMode && (
+        {previewMode && !winnerRevealActive && !redAlertActive && !activeMissionPassed && (
           <ChampionshipConfettiCanvas
             triggerKey={confettiTriggerKey}
             className="stage-confetti-canvas is-contained"
@@ -1600,19 +1876,19 @@ export function Stage({
 
             <main className="stage-main">
               {isSplitTimerView && (() => {
-                const showPreEventClock = state.activeView === 'standby' && hasScheduledStart;
+                const isOrange30 = Boolean(timerOpen && isFinal30Sec);
                 const timerTone = showPreEventClock
                   ? 'is-standby'
                   : timerClosed
                     ? 'is-closed'
                     : !timerOpen
                       ? 'is-standby'
-                      : redAlertActive || isFinal60Sec
-                        ? 'is-critical'
+                      : redAlertActive || isOrange30
+                        ? 'is-orange'
                         : isTwoMinWarning
                           ? 'is-warning'
                           : 'is-live';
-                const trackTone = timerClosed ? 'is-closed' : isFinal30Sec ? 'is-critical' : isFinal2MinBar ? 'is-warning' : 'is-live';
+                const trackTone = timerClosed ? 'is-closed' : isOrange30 ? 'is-orange' : isTwoMinWarning ? 'is-warning' : 'is-live';
                 const mm = showPreEventClock
                   ? String(preEventMins).padStart(2, '0')
                   : timerClosed
@@ -1623,208 +1899,263 @@ export function Stage({
                   : timerClosed
                     ? '00'
                     : String(seconds).padStart(2, '0');
-                const roundObjective = timerRound?.tagline || timerRound?.name || 'LIVE CHALLENGE TIMER';
+                const activeRoundId = Number(timerRound?.id || 1);
+                const roundMeta = ROUNDS.find(r => r.id === activeRoundId);
+                const roundIsUpcoming = Boolean(showPreEventClock || !timerRound || timerRound.status === 'upcoming');
+                const r4UpdateLive = activeRoundId === 4 && !roundIsUpcoming && Boolean(r4Brief?.update_released_at && r4Brief?.update_text);
+                const roundRules = (roundIsUpcoming
+                  ? ROUND_PREP_RULES[activeRoundId]
+                  : (r4UpdateLive ? ROUND_STAGE_RULES_R4_LIVE : ROUND_STAGE_RULES[activeRoundId]))
+                  || ROUND_STAGE_RULES[1];
+                const roundDeliverable = r4UpdateLive ? 'Initial plan + revised plan + risks' : roundMeta?.deliverable;
+                const liveBrief = ctx.briefFor?.(activeRoundId);
+                const customTaskText = liveBrief?.task_text && liveBrief.task_text.trim() !== DEFAULT_ROUND_TASKS[activeRoundId]
+                  ? liveBrief.task_text.trim()
+                  : '';
+                const roundObjective = roundMeta?.short || timerRound?.name || 'LIVE CHALLENGE TIMER';
                 return (
                   <section
-                    className="stage-split-view"
+                    className={`stage-split-view stage-split-view--blend${effectiveRulesCollapsed ? ' is-rules-collapsed' : ''}${isOrange30 ? ' is-orange-30' : ''}`}
                     data-testid={state.activeView === 'standby' ? 'projector-standby' : 'projector-timer'}
                   >
-                    <div className={`stage-split-left ${isFinal30Sec ? 'is-final-30' : ''}`}>
-                      <div className="stage-timer-center">
-                        <div
-                          className={`stage-timer ${timerTone} ${isFinal30Sec ? 'is-final-30' : ''} ${isFinal10Sec ? 'is-final-10' : ''}`}
-                          aria-label={showPreEventClock ? 'Pre-event countdown' : 'Round countdown'}
-                        >
-                          <span>{mm}</span>
-                          <span className="stage-timer-colon">:</span>
-                          <span>{ss}</span>
-                        </div>
+                    <div className="stage-timer-glow" aria-hidden="true" />
+                    <div className="stage-timer-glow-orange" aria-hidden="true" />
+
+                    <div className={`stage-split-left stage-split-left--blend${isOrange30 ? ' is-final-30' : ''}`}>
+                      <div className="stage-timer-center stage-timer-center--blend">
                         {showPreEventClock ? (
-                          <p className="stage-timer-substatus">EVENT STARTING SOON · DOORS OPEN</p>
+                          <p className="stage-timer-eyebrow">EVENT STARTING SOON · DOORS OPEN</p>
                         ) : !timerOpen ? (
                           timerClosed ? (
-                            <p className="stage-timer-substatus">ROUND CLOSED — SUBMISSIONS LOCKED</p>
+                            <p className="stage-timer-eyebrow is-orange">ROUND CLOSED — SUBMISSIONS LOCKED</p>
                           ) : (
-                            <span className="stage-timer-ready-pill">READY</span>
+                            <p className="stage-timer-eyebrow">READY</p>
                           )
-                        ) : null}
+                        ) : (
+                          <p className={`stage-timer-eyebrow${isOrange30 ? ' is-orange' : ''}`}>
+                            {isOrange30 ? 'FINAL 30 SECONDS' : 'ROUND IN PROGRESS'}
+                          </p>
+                        )}
+
+                        <div
+                          className={`stage-timer stage-timer--arena ${timerTone}${isOrange30 ? ' is-orange-30' : ''}${isFinal10Sec ? (seconds % 2 === 0 ? ' is-pulse-a' : ' is-pulse-b') : ''}`}
+                          aria-label={showPreEventClock ? 'Pre-event countdown' : 'Round countdown'}
+                        >
+                          <RollingDigits
+                            text={`${mm}:${ss}`}
+                            animate={showPreEventClock || timerOpen}
+                          />
+                        </div>
+
                         {timerRound?.id === 4 && r4Brief?.update_released_at && r4Brief?.update_text && (
-                          <div className="stage-body stage-twist-strip">
-                            <b>BREAKING UPDATE:</b> {r4Brief.update_text}
+                          <div className="stage-twist-inline">
+                            <b>LIVE UPDATE:</b> {r4Brief.update_text}
                           </div>
                         )}
                       </div>
 
-                      <div className="stage-timer-bottom">
-                        <div className="stage-progress-card">
+                      <div className="stage-timer-bottom stage-timer-bottom--blend">
+                        <div className="stage-progress-card stage-progress-card--blend">
                           <div className="stage-progress-head">
-                            <span className="stage-progress-label">{roundObjective}</span>
-                            <strong className="stage-progress-count stage-tabular">
-                              {state.timerSubmittedCount} / {teamsTotal} SUBMITTED
+                            <span className="stage-progress-label stage-progress-label--blend">{roundObjective}</span>
+                            <strong className="stage-progress-count stage-progress-count--blend stage-tabular">
+                              {state.timerSubmittedCount} <span>/ {teamsTotal} SUBMITTED</span>
                             </strong>
                           </div>
-                          <div className={`stage-progress-track ${trackTone} ${isFinal30Sec ? 'is-pulse' : ''}`}>
+                          <div className={`stage-progress-track stage-progress-track--blend ${trackTone}${isOrange30 ? ' is-pulse' : ''}`}>
                             <span style={{ width: `${pctSubmitted}%` }} />
                           </div>
                         </div>
                       </div>
                     </div>
 
-                    <aside className="stage-split-right" aria-label="Live standings panel">
-                      <div className="stage-split-panel-head">
-                        <span className="stage-split-panel-title">LIVE STANDINGS</span>
-                        <span className="stage-split-panel-sub">
-                          {state.hideStandings
-                            ? 'LOCKED'
-                            : board.length > 6
-                              ? `TOP 6 OF ${board.length} TEAMS`
-                              : `${board.length} TEAMS`}
-                        </span>
-                      </div>
+                    <AnimatePresence initial={false}>
+                      {!effectiveRulesCollapsed && (
+                        <motion.aside
+                          key={`round-rules-${activeRoundId}`}
+                          className="stage-split-right stage-split-right--blend"
+                          aria-label="Round rules panel"
+                          initial={{ opacity: 0, x: 24 }}
+                          animate={{ opacity: 1, x: 0 }}
+                          exit={{ opacity: 0, x: 24 }}
+                          transition={{ duration: 0.34, ease: CHOREOGRAPHY_EASE }}
+                        >
+                          <div className="stage-split-hairline" aria-hidden="true" />
+                          <div className="stage-rules-inner">
+                            <div className="stage-rules-head">
+                              <span className="stage-rules-kicker">
+                                ROUND {String(activeRoundId).padStart(2, '0')} · {timerRound?.max || roundMeta?.max || 25} PTS
+                              </span>
+                              <h2 className="stage-rules-title">{timerRound?.name || roundMeta?.name || 'ROUND RULES'}</h2>
+                            </div>
 
-                      {state.hideStandings ? (
-                        <div className="stage-split-locked">
-                          <strong>STANDINGS LOCKED</strong>
-                          <p>Final round scores stay hidden until the stage reveal.</p>
-                        </div>
-                      ) : (
-                        <div className="stage-split-list">
-                          {board.slice(0, 6).map((team: any, idx: number) => {
-                            const hasPoints = Number(team.score) > 0;
-                            const rankLabel = String(idx + 1).padStart(2, '0');
-                            const rankTier = hasPoints && team.rank <= 3 ? `rank-${team.rank}` : 'rank-neutral';
-                            const isSubmitted = submittedTeamIds.has(team.id);
-                            const isFlashing = Boolean(flashingTeamIds[String(team.id)]);
-                            return (
-                              <motion.div
-                                key={team.id}
-                                layout
-                                transition={{ type: 'spring', stiffness: 320, damping: 32 }}
-                                className={`stage-split-row ${rankTier} ${isFlashing ? 'is-score-flash' : ''}`}
-                              >
-                                <span className={`stage-rank-pill ${rankTier} stage-tabular`}>
-                                  {rankLabel}
-                                </span>
-                                <div className="stage-split-team">
-                                  <strong title={team.name}>{team.name}</strong>
-                                  {team.aheadOn && <span className="stage-tb-chip">TB R{team.aheadOn}</span>}
-                                </div>
-                                <span className={`stage-sub-pill ${isSubmitted ? 'is-submitted' : 'is-prompting'}`}>
-                                  {isSubmitted ? 'SUBMITTED' : 'PROMPTING'}
-                                </span>
-                                <AnimatedScore value={team.score} className="stage-split-score stage-tabular" />
-                              </motion.div>
-                            );
-                          })}
-                          {!board.length && (
-                            <div className="stage-split-locked">No teams registered yet.</div>
-                          )}
-                        </div>
+                            {customTaskText ? (
+                              <p className="stage-rules-custom">{customTaskText}</p>
+                            ) : null}
+
+                            <ol className="stage-rules-list">
+                              {roundRules.map((ruleText, idx) => (
+                                <motion.li
+                                  key={`${activeRoundId}-${idx}`}
+                                  className="stage-rule-item"
+                                  initial={{ opacity: 0, y: 12 }}
+                                  animate={{ opacity: 1, y: 0 }}
+                                  transition={{ duration: 0.3, delay: 0.05 + idx * 0.05, ease: CHOREOGRAPHY_EASE }}
+                                >
+                                  <span className="stage-rule-num">{String(idx + 1).padStart(2, '0')}</span>
+                                  <span className="stage-rule-copy">{ruleText}</span>
+                                </motion.li>
+                              ))}
+                            </ol>
+
+                            {roundDeliverable && (
+                              <div className="stage-rules-footer">
+                                <span className="stage-rules-footer-kicker">DELIVERABLE</span>
+                                <span className="stage-rules-footer-val">{roundDeliverable}</span>
+                              </div>
+                            )}
+                          </div>
+                        </motion.aside>
                       )}
-                    </aside>
+                    </AnimatePresence>
                   </section>
                 );
               })()}
 
-              {state.activeView === 'closed' && (
-                <section className="stage-suspense-view" data-testid="projector-closed">
+              {(state.activeView === 'closed' || state.activeView === 'suspense') && (
+                <section
+                  className={`stage-lock-view stage-lock-view--blend${lockScreenTeams.length > 7 ? ' is-dense' : ''}`}
+                  data-testid={state.activeView === 'suspense' ? 'projector-suspense' : 'projector-closed'}
+                >
                   <div className="stage-suspense-glow" aria-hidden="true" />
-                  <div className="stage-broadcast-card">
-                    <span className="stage-suspense-pill">
-                      ROUND {String(state.closedRound?.id || '').padStart(2, '0')} CLOSED · AI JUDGE SCORING
-                    </span>
-                    <h1 className="stage-suspense-title">EVALUATING SUBMISSIONS</h1>
-                    <p className="stage-suspense-subline stage-tabular">
-                      {state.closedSubsTotal > 0
-                        ? `${state.closedSubsScored} OF ${state.closedSubsTotal} SUBMISSIONS SCORED`
-                        : 'SCORING ACROSS THE OFFICIAL RUBRIC'}
-                    </p>
-                    <div className="stage-pulse-track" aria-hidden="true">
-                      <span
-                        className="stage-pulse-fill"
-                        style={state.closedSubsTotal > 0 ? { width: `${Math.max(12, Math.round((state.closedSubsScored / state.closedSubsTotal) * 100))}%`, animation: 'none' } : undefined}
-                      />
+                  <div className="stage-lock-header">
+                    <h1 className="stage-lock-title">
+                      {state.activeView === 'suspense' ? 'STANDINGS LOCKED' : 'ROUND CLOSED'}
+                    </h1>
+                    <div className="stage-lock-meta stage-tabular">
+                      {state.activeView === 'suspense'
+                        ? (state.round4Active ? 'ROUND 4 IN PROGRESS · RESULTS SEALED' : 'HELD FOR FINALE REVEAL')
+                        : state.closedSubsTotal > 0
+                          ? `${state.closedSubsScored} OF ${state.closedSubsTotal} SCORED`
+                          : 'EVALUATING SUBMISSIONS'}
                     </div>
                   </div>
-                </section>
-              )}
 
-              {state.activeView === 'suspense' && (
-                <section className="stage-suspense-view" data-testid="projector-suspense">
-                  <div className="stage-suspense-glow" aria-hidden="true" />
-                  <div className="stage-broadcast-card is-suspense">
-                    <span className="stage-suspense-pill">FINAL SCORES LOCKED</span>
-                    <h1 className="stage-suspense-title">CALCULATING CHAMPIONSHIP STANDINGS...</h1>
-                    <p className="stage-suspense-subline">FINAL RESULTS &amp; TIE-BREAKS ON STAGE</p>
-                    <div className="stage-pulse-track" aria-hidden="true">
-                      <span className="stage-pulse-fill is-indeterminate" />
-                    </div>
-                  </div>
-                </section>
-              )}
-
-              {state.activeView === 'leaderboard' && (
-                <section className={`stage-board-view ${isDenseBoard ? 'is-dense' : ''}`} data-testid="projector-leaderboard">
-                  {board.length > 0 && (
-                    <div className="stage-board-cols" aria-hidden="true">
-                      <span className="stage-col-rank">#</span>
-                      <span>TEAM</span>
-                      {ROUNDS.map((r) => (
-                        <span key={r.id} className="stage-col-num">
-                          R{r.id}
+                  <div className="stage-lock-list">
+                    {lockScreenTeams.map((row: any, idx: number) => (
+                      <div
+                        key={`${state.activeView}-${row.id}`}
+                        className={`stage-lock-row${row.isReady ? ' is-ready' : ''}`}
+                        style={{ '--stamp-delay': `${idx * 260}ms` } as React.CSSProperties}
+                      >
+                        <strong className="stage-lock-team" title={row.name}>
+                          {row.name}
+                        </strong>
+                        <span className={`stage-lock-state${row.isReady ? ' is-ready' : ''}`}>
+                          {row.statusLabel}
                         </span>
-                      ))}
-                      <span className="stage-col-total">TOTAL</span>
-                    </div>
-                  )}
-
-                  <div className="stage-board-list">
-                    {board.map((team: any, idx: number) => {
-                      const hasPoints = Number(team.score) > 0;
-                      const rankLabel = String(idx + 1).padStart(2, '0');
-                      const rankTier = hasPoints && team.rank <= 3 ? `rank-${team.rank}` : 'rank-neutral';
-                      const pct = Math.min(100, Math.max(0, (Number(team.score) / MAX_TOTAL) * 100));
-                      const isFlashing = Boolean(flashingTeamIds[String(team.id)]);
-                      return (
-                        <motion.div
-                          key={team.id}
-                          layout
-                          transition={{ type: 'spring', stiffness: 320, damping: 32 }}
-                          className={`stage-board-row ${rankTier} ${isFlashing ? 'is-score-flash' : ''}`}
-                        >
-                          <div
-                            className="stage-board-fill"
-                            style={{ width: `${pct}%` }}
-                            aria-hidden="true"
-                          />
-                          <div className="stage-rank stage-tabular">
-                            <span className={`stage-rank-pill ${rankTier}`}>{rankLabel}</span>
-                          </div>
-                          <div className="stage-team-col">
-                            <strong className="stage-row-name" title={team.name}>
-                              {team.name}
-                            </strong>
-                            {team.aheadOn && (
-                              <span className="stage-tb-chip">TB R{team.aheadOn}</span>
-                            )}
-                          </div>
-                          {ROUNDS.map((r) => (
-                            <div key={r.id} className={`stage-round-cell stage-tabular ${Number(team.rounds[r.id]) === 0 ? 'is-zero' : ''}`}>
-                              {team.rounds[r.id]}
-                            </div>
-                          ))}
-                          <div className="stage-score-col stage-tabular">
-                            <AnimatedScore value={team.score} className="stage-score" />
-                          </div>
-                        </motion.div>
-                      );
-                    })}
-                    {!board.length && (
-                      <div className="stage-body stage-empty">No teams registered yet.</div>
+                        <span className={`stage-lock-total stage-tabular${row.maskScores ? ' is-hidden' : ''}`}>
+                          {row.maskScores ? '—' : row.score}
+                        </span>
+                      </div>
+                    ))}
+                    {!lockScreenTeams.length && (
+                      <div className="stage-board-empty">No teams registered yet.</div>
                     )}
                   </div>
                 </section>
               )}
+
+              {state.activeView === 'leaderboard' && (() => {
+                const visibleBoard = board.slice(0, 12);
+                const denseBoard = visibleBoard.length > 7;
+                return (
+                  <section
+                    className={`stage-board-view stage-board-view--blend${denseBoard ? ' is-dense' : ''}`}
+                    data-testid="projector-leaderboard"
+                  >
+                    <div className="stage-board-glow" aria-hidden="true" />
+
+                    {visibleBoard.length > 0 && (
+                      <div className="stage-board-legend" aria-hidden="true">
+                        <div className="stage-board-legend-items">
+                          {ROUNDS.map((r, rIdx) => (
+                            <span key={r.id} className="stage-board-legend-item">
+                              <span
+                                className="stage-board-legend-swatch"
+                                style={{ background: ROUND_SEG_SWATCHES[rIdx] }}
+                              />
+                              <span>R{r.id} ({r.max})</span>
+                            </span>
+                          ))}
+                        </div>
+                        <span className="stage-board-legend-max">OVERALL · MAX {MAX_TOTAL} PTS</span>
+                      </div>
+                    )}
+
+                    <div className="stage-board-list stage-board-list--blend">
+                      {visibleBoard.map((team: any, idx: number) => {
+                        const total = Number(team.score || 0);
+                        const hasPoints = total > 0;
+                        const rankLabel = String(team.rank || idx + 1).padStart(2, '0');
+                        const rankTier = hasPoints && Number(team.rank) <= 3 ? `rank-${team.rank}` : 'rank-neutral';
+                        const pctTotal = Math.min(100, Math.max(0, (total / MAX_TOTAL) * 100));
+                        const isFlashing = Boolean(flashingTeamIds[String(team.id)]);
+                        return (
+                          <motion.div
+                            key={team.id}
+                            layout="position"
+                            transition={{ duration: 0.65, ease: CHOREOGRAPHY_EASE }}
+                            className={`stage-board-row stage-board-row--blend ${rankTier}${isFlashing ? ' is-score-flash' : ''}`}
+                          >
+                            <div className="stage-board-rank-num stage-tabular">{rankLabel}</div>
+
+                            <div className="stage-board-team-wrap">
+                              <strong className="stage-board-team-name" title={team.name}>
+                                {team.name}
+                              </strong>
+                              {team.aheadOn && (
+                                <span className="stage-board-tb-tag">TB R{team.aheadOn}</span>
+                              )}
+                            </div>
+
+                            <div className="stage-board-race-track">
+                              <div
+                                className="stage-board-race-fill"
+                                style={{
+                                  width: `${pctTotal}%`,
+                                  '--bar-delay': `${idx * 65}ms`
+                                } as React.CSSProperties}
+                              >
+                                {ROUNDS.map((r, rIdx) => {
+                                  const pts = Number(team.rounds?.[r.id] || 0);
+                                  if (pts <= 0 || total <= 0) return null;
+                                  const segPct = (pts / total) * 100;
+                                  return (
+                                    <div
+                                      key={r.id}
+                                      className={`stage-board-race-seg is-r${rIdx + 1}`}
+                                      style={{ width: `${segPct}%` }}
+                                      title={`R${r.id}: ${pts}`}
+                                    />
+                                  );
+                                })}
+                              </div>
+                            </div>
+
+                            <div className="stage-board-score-wrap stage-tabular">
+                              <AnimatedScore value={total} className="stage-board-score-num" />
+                            </div>
+                          </motion.div>
+                        );
+                      })}
+                      {!visibleBoard.length && (
+                        <div className="stage-board-empty">No teams registered yet.</div>
+                      )}
+                    </div>
+                  </section>
+                );
+              })()}
             </main>
           </div>
         )}
@@ -1834,4 +2165,3 @@ export function Stage({
 }
 
 export default Stage;
-

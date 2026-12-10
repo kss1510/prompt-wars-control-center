@@ -35,6 +35,22 @@ export function clearSubDraft(key) {
   }
 }
 
+export function clearAllSubmissionDrafts(storage = globalThis.localStorage) {
+  try {
+    storage?.removeItem?.('pw-forge-draft');
+    if (typeof storage?.length === 'number' && typeof storage?.key === 'function') {
+      const keys = [];
+      for (let i = 0; i < storage.length; i++) {
+        const k = storage.key(i);
+        if (k && k.startsWith('pw-sub-')) keys.push(k);
+      }
+      for (const k of keys) storage.removeItem(k);
+    }
+  } catch {
+    /* ignore */
+  }
+}
+
 export function pickSubmissionContent(source) {
   if (!source || typeof source !== 'object') return {};
   const out = {};

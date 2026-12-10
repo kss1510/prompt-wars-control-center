@@ -1,8 +1,10 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { ROUNDS } from '../data';
 import { toCsv, roundFor } from '../lib/rules';
+import { clearAllSubmissionDrafts } from '../lib/submissionDrafts';
+import { writeProjectorSyncState } from '../lib/projectorChannel';
 import { PageHead, Field, Empty, fmtDate, downloadFile } from '../components/ui';
-import { DownloadSimple, Eye, EyeSlash, FloppyDisk } from '@phosphor-icons/react';
+import { DownloadSimple, Eye, EyeSlash, FloppyDisk, Trash } from '@phosphor-icons/react';
 
 // datetime-local wants local "YYYY-MM-DDTHH:mm".
 const toLocalInput = v => {
@@ -13,7 +15,8 @@ const toLocalInput = v => {
 };
 
 export function SettingsPage({ctx}){
-  const {d,api,act,saving}=ctx;
+  const {d,api,act,saving,isHost}=ctx;
+  if (!isHost) return null;
   const s=d.settings;
   const [form,setForm]=useState({event_name:s.event_name,venue:s.venue,starts_at:toLocalInput(s.starts_at),ends_at:toLocalInput(s.ends_at),team_min_size:s.team_min_size,team_max_size:s.team_max_size,tie_break_rule:s.tie_break_rule||''});
   const [dirty,setDirty]=useState(false);
@@ -26,12 +29,20 @@ export function SettingsPage({ctx}){
   async function save(e){
     e.preventDefault();
     if(saving) return;
+    if(!form.event_name.trim()){ setFormProblem('Enter an event name.'); return; }
+    if(!form.venue.trim()){ setFormProblem('Enter a venue.'); return; }
     const sMs=Date.parse(form.starts_at);
     const eMs=Date.parse(form.ends_at);
     if(!Number.isFinite(sMs)||!Number.isFinite(eMs)){ setFormProblem('Enter valid start and end times.'); return; }
     if(eMs<=sMs){ setFormProblem('The event must end after it starts.'); return; }
+    const minSize=Number(form.team_min_size);
+    const maxSize=Number(form.team_max_size);
+    if(!Number.isInteger(minSize)||!Number.isInteger(maxSize)||minSize<1||maxSize>10||minSize>maxSize){
+      setFormProblem('Team size limits must be 1–10 and minimum cannot exceed maximum.');
+      return;
+    }
     setFormProblem('');
-    if(await act(()=>api.updateSettings({...form,starts_at:new Date(sMs).toISOString(),ends_at:new Date(eMs).toISOString(),team_min_size:Number(form.team_min_size),team_max_size:Number(form.team_max_size),tie_break_rule:form.tie_break_rule.trim()||null}),'Event settings saved.')) setDirty(false);
+    if(await act(()=>api.updateSettings({...form,event_name:form.event_name.trim(),venue:form.venue.trim(),starts_at:new Date(sMs).toISOString(),ends_at:new Date(eMs).toISOString(),team_min_size:minSize,team_max_size:maxSize,tie_break_rule:form.tie_break_rule.trim()||null}),'Event settings saved.')) setDirty(false);
   }
   async function backup(){
     const stamp=new Date().toISOString().replace(/[:.]/g,'-');
@@ -60,7 +71,8 @@ export function SettingsPage({ctx}){
       <input className="search" aria-label="Search people" placeholder="Search name or email…" value={who} onChange={e=>setWho(e.target.value)}/>
       <div className="table-wrap"><table><thead><tr><th>Name</th><th>Email</th><th>Team</th><th>Role</th></tr></thead><tbody>{people.map(p=>{const team=d.memberships.find(m=>m.user_id===p.id);return <tr key={p.id}><td><b>{p.full_name||'—'}</b></td><td>{p.email}</td><td>{team?ctx.teamName(team.team_id):'—'}</td><td><select aria-label={`Role for ${p.full_name||p.email}`} value={p.role} disabled={saving||p.id===ctx.profile?.id} onChange={e=>window.confirm(`Change ${p.full_name||p.email} to ${e.target.value}?`)&&act(()=>api.setRole(p.id,e.target.value),'Role updated.')}><option value="student">student</option><option value="judge">judge</option><option value="host">host</option></select></td></tr>;})}</tbody></table></div></section>
     <section className="panel"><div className="panel-title"><div><h2>Audit log</h2><p className="muted">Latest 200 changes to teams, platforms, submissions, scores, rounds and roles.</p></div></div>
-      <div className="table-wrap"><table><thead><tr><th>When</th><th>Who</th><th>What</th><th>Details</th></tr></thead><tbody>{d.audit.map(a=><tr key={a.id}><td>{fmtDate(a.created_at)}</td><td>{ctx.personName(a.actor)}<small>{a.actor_role||'maintenance'}</small></td><td>{a.action} {a.table_name}</td><td><small>{describe(a,ctx)}{a.reason?` — reason: ${a.reason}`:''}</small></td></tr>)}{!d.audit.length&&<tr><td colSpan="4"><Empty text="No changes recorded yet."/></td></tr>}</tbody></table></div></section></>;
+      <div className="table-wrap"><table><thead><tr><th>When</th><th>Who</th><th>What</th><th>Details</th></tr></thead><tbody>{d.audit.map(a=><tr key={a.id}><td>{fmtDate(a.created_at)}</td><td>{ctx.personName(a.actor)}<small>{a.actor_role||'maintenance'}</small></td><td>{a.action} {a.table_name}</td><td><small>{describe(a,ctx)}{a.reason?` — reason: ${a.reason}`:''}</small></td></tr>)}{!d.audit.length&&<tr><td colSpan="4"><Empty text="No changes recorded yet."/></td></tr>}</tbody></table></div></section>
+    <DatabaseCleanupSection ctx={ctx}/></>;
 }
 
 function describe(a,ctx){
@@ -102,5 +114,78 @@ function AiSettings({ctx}){
     </div>
     <p className="muted">AI judging: <b>{s.ai_judging?'on':'off'}</b> · chatbot: <b>{s.ai_chatbot?'on':'off'}</b> · {count('scored')} scored, {count('pending')+count('scoring')} waiting for their round to close, {count('failed')} retrying. Keep this host page open during the event — it runs the AI judge when each round closes.</p>
     {test&&<p className={test.startsWith('Working')?'':'warn-text'} role="status">{test}</p>}
+  </section>;
+}
+
+/** Host-only full competition cleanup protected by server-validated confirmation code. */
+function DatabaseCleanupSection({ctx}){
+  const {api,act,saving,isHost}=ctx;
+  const [code,setCode]=useState('');
+  const [problem,setProblem]=useState('');
+  const inputRef=useRef(null);
+  if (!isHost) return null;
+
+  async function cleanUp(e){
+    e.preventDefault();
+    if (saving) return;
+    const trimmed=code.trim();
+    if (!trimmed){
+      setProblem('Enter the host confirmation code.');
+      inputRef.current?.focus();
+      return;
+    }
+    if (!window.confirm('Complete database cleanup will permanently delete all teams, student accounts, submissions, scores, flags, Round 2 chats, and audit logs, and reset all 4 rounds to Upcoming. Host/judge accounts, round tasks, and AI platforms are kept. Continue?')) return;
+    setProblem('');
+    const ok=await act(async()=>{
+      await api.resetCompetition(trimmed);
+      clearAllSubmissionDrafts();
+      writeProjectorSyncState({
+        eventStartsAt: null,
+        missionPassed: null,
+        winnerReveal: null,
+        redAlert: null,
+        activeBgmTrack: null,
+        forceShowStandings: false
+      });
+    }, 'Database cleanup complete — ready for new teams.');
+    if (ok){
+      setCode('');
+    } else {
+      setProblem('Database cleanup was not run. Check the confirmation code and try again.');
+      inputRef.current?.focus();
+    }
+  }
+
+  return <section className="panel" aria-labelledby="cleanup-heading">
+    <div className="panel-title">
+      <div>
+        <h2 id="cleanup-heading">Complete database cleanup</h2>
+        <p id="cleanup-summary" className="muted">Host only. Permanently wipes all teams, student logins, submissions, scores, flags, Round 2 chat, and audit logs, and resets all rounds to Upcoming for a fresh competition. Host/judge accounts, tasks, and AI platforms stay intact.</p>
+      </div>
+      <span className="tag">Host only</span>
+    </div>
+    <form onSubmit={cleanUp} aria-labelledby="cleanup-heading" noValidate>
+      <div className="field">
+        <label htmlFor="cleanup-code"><span>Host confirmation code</span></label>
+        <input
+          ref={inputRef}
+          id="cleanup-code"
+          name="confirmation_code"
+          type="password"
+          inputMode="numeric"
+          autoComplete="off"
+          maxLength={8}
+          value={code}
+          aria-invalid={Boolean(problem)}
+          aria-describedby={problem ? 'cleanup-summary cleanup-err' : 'cleanup-summary'}
+          onChange={e=>{ setCode(e.target.value); if (problem) setProblem(''); }}
+          placeholder="Enter host confirmation code"
+        />
+      </div>
+      {problem&&<div id="cleanup-err" className="alert error" role="alert">{problem}</div>}
+      <div className="modal-actions">
+        <button type="submit" className="button danger" disabled={saving}><Trash size={16} weight="duotone"/> Clean up database &amp; reset competition</button>
+      </div>
+    </form>
   </section>;
 }

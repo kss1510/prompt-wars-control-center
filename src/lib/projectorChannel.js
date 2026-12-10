@@ -4,6 +4,7 @@ export const PROJECTOR_SYNC_KEY = 'pw-projector-sync-v1';
 export const DEFAULT_PROJECTOR_SYNC_STATE = {
   viewOverride: 'auto',
   forceShowStandings: false,
+  rulesCollapsed: false,
   volume: 0.8,
   muted: false,
   missionPassed: null,
@@ -63,6 +64,7 @@ export function readProjectorSyncState(storage = globalThis.localStorage, now = 
         ? parsed.viewOverride
         : 'auto',
       forceShowStandings: Boolean(parsed.forceShowStandings),
+      rulesCollapsed: Boolean(parsed.rulesCollapsed),
       volume: vol,
       muted: Boolean(parsed.muted ?? vol === 0),
       winnerReveal: parsed.winnerReveal && typeof parsed.winnerReveal === 'object' ? parsed.winnerReveal : null,

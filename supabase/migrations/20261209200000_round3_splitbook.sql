@@ -1,0 +1,24 @@
+-- Prompt Wars Control Center — Round 3 SplitBook (Group Expense & Trip Splitter) upgrade & balanced rubrics
+-- Safe to run more than once. Updates Round 3 brief & judge notes only if still at prior defaults.
+
+begin;
+
+update public.round_briefs
+   set brief = E'Goal: build a single-file offline HTML/CSS/JavaScript "SplitBook" (group expense & trip splitter) web app using strictly 1 main prompt + at most 1 debugging prompt (2 prompts max).\n\nRequired features:\n(1) Group members: add and remove people (reject blank or duplicate names; need at least 2 people to split).\n(2) Add expenses: enter item name, amount (> 0), "Paid by" person, and "Split among" checkboxes so bills can be split by everyone or only selected members.\n(3) Live ledger & settlements: list added expenses with a Delete button, show total spend, each person''s net balance (+ gets back / - owes, formatted cleanly to 2 decimals), and clear "Who pays whom" settlement lines.\n(4) Helpful controls: include payer filter, "Load Sample" & "Reset" buttons, browser saving (localStorage) across refresh, and Copy or Export summary (text or CSV).\n(5) Error handling & offline rule: reject 0, negative, empty, or invalid amounts and reject expenses with 0 people checked (no NaN, Infinity, or page reload). Everything must run offline in 1 .html file (no CDNs, external files, or API calls).\n\nWhat to submit:\nLabel [Main Prompt] and optional [Debug Prompt], paste your public Round 3 AI chat share link, describe what you tested, and attach your .html file (plus show a judge at your seat if requested).',
+       updated_at = now()
+ where round_id = 3
+   and brief in (
+     'Build a single-file HTML/CSS/JavaScript "Tip Splitter": enter a bill total and number of people, show what each person pays, with a tip percentage choice (0/10/15/20%). One main prompt plus at most one debugging prompt. Attach your HTML file.',
+     'Build a single-file offline HTML/CSS/JavaScript "Tip Splitter": enter a bill total and number of people, choose a tip percentage (0%, 10%, 15%, 20%), and show tip amount, total bill, and per-person amount formatted to 2 decimal places. Handle edge cases gracefully (0/negative/empty/NaN bill; 0/negative/decimal/NaN people; 0% tip) with no page reload and zero external CDN/API dependencies. Prompt budget: strictly 1 main prompt + at most 1 debugging prompt (max 2 prompts total; label both clearly and match your declared AI chat share link). Attach your .html file and have a judge verify your local demo.'
+   );
+
+update public.round_judge_notes
+   set notes = 'SplitBook (group expense & trip splitter) requirements: add/remove members, expense form (item, amount > 0, Paid by, Split among checkboxes), expense list + Delete, net balances (+owed / -owes) & "Who pays whom" settlements, filter/Load Sample/Reset/localStorage/Copy-or-CSV extras, clean validation (reject 0/negative/NaN amounts and 0 checkboxes, no NaN/Infinity/reload), single offline HTML file (no CDN/external files/fetch/XHR), max 2 prompts (1 main + 0-1 debug). Score fairly — do not penalize clean attached HTML apps solely because demo_verified is not checked yet. Apply AUTOMATIC CHECKS caps: C1 (15) <=3 if !artifact_html && !demo_verified, <=6 if syntax errors or dead interactive controls, <=9 if externalDeps/networkCalls/missingDomIds/brokenInlineHandlers, <=11 if >2 prompts or missing input validation; C2 (10) <=3 if !artifact_html && !demo_verified, <=6 if >2 prompts, offline failure, or root/mismatched chat_url, <=8 if missing core SplitBook features (members/Split among checkboxes/balances/validation) or test summary; C3 (10) <=2 if !artifact_html && !demo_verified, <=6 if unstyled (styles=0) or syntax error.',
+       updated_at = now()
+ where round_id = 3
+   and notes in (
+     'Required features: total input, people input, tip choice 0/10/15/20, per-person result with 2 decimals, handles zero/invalid people gracefully. Single file, works offline.',
+     'Tip Splitter requirements: bill input, people input, all 4 tip choices (0/10/15/20%), 2-decimal per-person result, graceful handling of 0/negative/NaN/empty inputs (never output NaN/Infinity/negative split), single offline HTML file (no CDN/external files/fetch/XHR), max 2 prompts (1 main + 0-1 debug). Enforce AUTOMATIC CHECKS caps strictly: C1 (15) <=3 if !artifact_html && !demo_verified, <=4 if syntax errors or dead interactive controls, <=7 if externalDeps/networkCalls/missingDomIds/brokenInlineHandlers, <=8 if >2 prompts, <=10 if missing validation or 2-decimal format, <=11 if local demo not verified; C2 (10) <=3 if !artifact_html && !demo_verified, <=5 if >2 prompts or root/mismatched chat_url, <=7 if missing 0/10/15/20 tip choice, validation, or offline safety; C3 (10) <=2 if !artifact_html && !demo_verified, <=5 if unstyled or syntax error, <=8 if local demo not verified.'
+   );
+
+commit;

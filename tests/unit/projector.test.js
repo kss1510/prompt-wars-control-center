@@ -318,6 +318,27 @@ test('projector auto-switches to standby pre-event and supports manual overrides
     now
   });
   assert.equal(pinned.activeView, 'leaderboard');
+
+  const betweenWithCountdown = resolveProjectorState({
+    rounds: baseRounds({ 1: { status: 'closed', closes_at: new Date(now - 60000).toISOString() } }),
+    submissions: [{ team_id: 1, round_id: 1, status: 'Scored' }],
+    settings: { leaderboard_visible: true },
+    eventStartsAt: now + 300000,
+    now
+  });
+  assert.equal(betweenWithCountdown.countdownActive, true);
+  assert.equal(betweenWithCountdown.autoView, 'standby');
+  assert.equal(betweenWithCountdown.activeView, 'standby');
+
+  const expiredCountdown = resolveProjectorState({
+    rounds: baseRounds({ 1: { status: 'closed', closes_at: new Date(now - 60000).toISOString() } }),
+    submissions: [{ team_id: 1, round_id: 1, status: 'Scored' }],
+    settings: { leaderboard_visible: true },
+    eventStartsAt: now - 1000,
+    now
+  });
+  assert.equal(expiredCountdown.countdownActive, false);
+  assert.equal(expiredCountdown.activeView, 'leaderboard');
 });
 
 test('computeTimerClock derives zero-drift countdown from closes_at and paused timerSync', () => {
@@ -376,4 +397,23 @@ test('projector sync snapshot persists to storage and expires stale red alerts',
   assert.equal(cleared.eventStartsAt, null);
   assert.equal(cleared.winnerReveal, null);
 });
+
+test('projector Round 1 rules keep restricted word list hidden from the big screen', async () => {
+  const { readFile } = await import('node:fs/promises');
+  const stageSrc = await readFile(new URL('../../src/components/Stage.tsx', import.meta.url), 'utf8');
+  const m = stageSrc.match(/const ROUND_STAGE_RULES[^=]*=\s*\{([\s\S]*?)\n\};/);
+  assert.ok(m, 'ROUND_STAGE_RULES should exist in Stage.tsx');
+  const r1RulesMatch = m[1].match(/1:\s*\[([\s\S]*?)\]/);
+  assert.ok(r1RulesMatch, 'Round 1 stage rules must exist');
+  const r1StageText = r1RulesMatch[1];
+  assert.match(r1StageText, /R-A-I-N/);
+  assert.doesNotMatch(r1StageText, /\b(?:rain|water|wet|college)\b/i);
+
+  const prepMatch = stageSrc.match(/const ROUND_PREP_RULES[^=]*=\s*\{([\s\S]*?)\n\};/);
+  assert.ok(prepMatch, 'ROUND_PREP_RULES should exist in Stage.tsx');
+  assert.doesNotMatch(prepMatch[1], /R-A-I-N|CampusVault|SplitBook|Tech-Fest/i);
+  assert.doesNotMatch(prepMatch[1], /\b(?:surprise|twist|mid-round|revised plan)\b/i);
+  assert.doesNotMatch(m[1], /\b(?:surprise|twist|mid-round|revised plan)\b/i);
+});
+
 

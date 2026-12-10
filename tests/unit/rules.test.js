@@ -282,6 +282,10 @@ test('parseRosterCsv handles quoted fields and demoApi cleans blank roles, match
     { team: 'Team, One', name: 'Asha Rao', email: 'asha@gitam.in' },
     { team: 'Team, One', name: 'Bilal Khan' }
   ]);
+  const brokenCsv = parseRosterCsv('team,name,email\n\nAlpha,\n"Beta,Sam,');
+  assert.match(brokenCsv.errors[0], /^Line 3:/);
+  assert.match(brokenCsv.errors[1], /^Line 4: unclosed quote/);
+  assert.match(scoreError(1, ['   ', 4, 4]) || '', /whole number/);
 
   const store = new Map([['pw-forge-draft', '<html>draft</html>'], ['pw-sub-draft-1-1', '{"title":"t"}']]);
   const storage = {
@@ -304,5 +308,34 @@ test('parseRosterCsv handles quoted fields and demoApi cleans blank roles, match
   api.reset();
   assert.equal(storage.getItem('pw-forge-draft'), null);
   assert.equal(storage.getItem('pw-sub-draft-1-1'), null);
+
+  // Host-only resetCompetition requires code 0407, wipes competition state, and preserves host/judge personas.
+  await api.auth.signIn('demo-judge');
+  await assert.rejects(() => api.resetCompetition('0407'), /Only the event host/);
+  await api.auth.signIn('demo-host');
+  await api.updateRound(1, 'open', 20);
+  await assert.rejects(() => api.resetCompetition('1234'), /Invalid confirmation code/);
+  const summary = await api.resetCompetition(' 0407 ');
+  assert.equal(summary.teams_deleted, 2);
+  const cleaned = await api.loadAll();
+  assert.equal(cleaned.teams.length, 0);
+  assert.equal(cleaned.submissions.length, 0);
+  assert.equal(cleaned.rounds.every(r => r.status === 'upcoming'), true);
+  assert.deepEqual(cleaned.rounds.map(r => r.duration_minutes), [12, 13, 18, 18]);
+  assert.deepEqual(cleaned.profiles.map(p => p.role).sort(), ['host', 'judge']);
+
+  // Reset demo data, submit & score a team, lock teams, and verify host can still edit & delete that team.
+  api.reset();
+  await api.auth.signIn('demo-host');
+  await api.updateRound(1, 'open', 10);
+  await api.hostSetPlatform(1, 1, 1, 'Setup for test');
+  await api.submit({ team_id: 1, round_id: 1, title: 'Sub 1', prompt_text: 'p', output_text: 'o', chat_url: 'https://chatgpt.com/share/t1' });
+  await api.updateRound(1, 'closed');
+  await api.setTeamsLocked(true);
+  await api.setMemberNames(1, ['Asha', 'Bilal', 'Chitra'], ['Pilot', 'Prompt Crafter', 'Debugger/Verifier']);
+  assert.deepEqual((await api.loadAll()).teams.find(t => t.id === 1).member_names, ['Asha', 'Bilal', 'Chitra']);
+  await api.deleteTeam(1);
+  assert.equal((await api.loadAll()).teams.some(t => t.id === 1), false);
+  assert.equal((await api.loadAll()).submissions.some(s => s.team_id === 1), false);
   api.close?.();
 });

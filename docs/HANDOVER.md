@@ -10,12 +10,12 @@ A full rehearsal ran on the live site with the real Gemini AI judge and a test t
 | Step | Result |
 | --- | --- |
 | AI connection test | 3.1 Flash-Lite 0.9 s, 3.5 Flash-Lite 1.0 s (3.8 Flash is slow; it is only the last backup) |
-| Team of 5 with roles | Saved: Pilot, 2 Prompt Crafters, Debugger/Verifier, Strategist/Scribe |
+| Team of 2–4 with roles | Roles from: Pilot, up to 2 Prompt Crafters, Debugger/Verifier, Strategist/Scribe |
 | Rounds 1–4 | AI scored 23/25, 18/30, 10/35 (no HTML attached), 32/40, each criterion with a reason; one failed first try was retried automatically |
 | Round 2 chatbot, Round 4 update, leaderboard | All worked (83/130 total) |
 | Cleanup | Test data removed; all rounds back to Upcoming |
 
-Automated checks: 48 unit, 28 database-security and 21 browser tests pass (`npm test`, `npm run test:db`, `npx playwright test`).
+Automated checks: 84 unit, 32 database-security and 31 demo/app E2E browser tests pass (`npm run test:unit`, `npm run test:db`, `npm run test:e2e`).
 `npm run demo:video` records a 6.5-minute captioned demo (host, participant and judge views) into `walkthrough/`.
 
 ## What runs where
@@ -55,7 +55,7 @@ Agree a change freeze 2–3 days before the event; after it, only in-app changes
   so many teams can sign up at once. Keep it off — Supabase's built-in sender only sends a few emails per hour.
   Addresses aren't verified, so check the **Teams** page before **Finalize teams**.
 - Final round tasks and judge notes → **Rounds & scoring → Task & AI judge notes (host)** (sample tasks are loaded).
-- Round 4 surprise update: the text is saved only when **Release update now** is clicked — keep it in a note.
+- Round 4 surprise update: pre-loaded in host controls and kept secret everywhere until **Release update now** is clicked (~5–6 min into Round 4).
 - Leaderboard visible during the event, or hidden until the announcement → **Event settings → Standings visibility**.
 - Tell the faculty coordinator that scoring uses Google Gemini with judges reviewing (the proposal mentioned human judges).
 
@@ -91,8 +91,7 @@ Rounds close on their timers and are scored automatically. Ties: Round 4, then 3
 
 ## Removing rehearsal test data
 
-The app will not delete a team that has submissions. In the Supabase SQL Editor (role `postgres`), with the test
-team's exact name:
+In the app (**Event settings → Reset entire competition**, confirmation code `0407`), hosts can cleanly wipe all submissions, scores, team flags, Round 2 chat messages, platform declarations, teams, and student accounts (leaving host/judge accounts intact) and reset all 4 rounds to Upcoming with Round 4's surprise update hidden. Or to remove a single test team manually in Supabase SQL Editor (`postgres`):
 
 ```sql
 begin;

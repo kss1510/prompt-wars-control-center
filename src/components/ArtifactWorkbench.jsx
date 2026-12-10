@@ -59,7 +59,7 @@ export function ArtifactWorkbench({value,onChange,readOnly,label='HTML file'}){
       <small className="muted">{(value||'').length.toLocaleString()} / {MAX_ARTIFACT_CHARS.toLocaleString()} characters</small>
     </div>}
     {fileError&&<div className="alert error" role="alert">{fileError}</div>}
-    {!readOnly&&<label className="field"><span>{label}</span><textarea className="code" spellCheck="false" value={value||''} onChange={e=>onChange?.(e.target.value)} onKeyDown={handleKeyDown} placeholder={'<!DOCTYPE html>\n<html>\n  …paste your single-file app here…\n</html>'}/></label>}
+    {!readOnly&&<label className="field">{label?<span>{label}</span>:null}<textarea aria-label={label||'HTML file contents'} className="code" spellCheck="false" value={value||''} onChange={e=>onChange?.(e.target.value)} onKeyDown={handleKeyDown} placeholder={'<!DOCTYPE html>\n<html>\n  …paste your single-file app here…\n</html>'}/></label>}
     {result&&<div className={`checker ${result.ok?'ok':'bad'}`} role="status" aria-label="Checker result">
       <div className="checker-head">{result.ok?<CheckCircle size={16} weight="duotone"/>:<WarningCircle size={16} weight="duotone"/>}<b>Checker:</b> {result.summary}</div>
       {result.issues.length>0&&<ul>{result.issues.map((i,n)=>{const Icon=ICON[i.level]||Info;return <li key={n} className={i.level}><Icon size={14} weight="duotone"/><span>{i.line?<b>Line {i.line}: </b>:null}{i.message}</span></li>;})}</ul>}

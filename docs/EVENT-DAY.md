@@ -9,13 +9,13 @@ Date, time and venue: to be confirmed.
    Check each opens on the classroom Wi-Fi.
 3. ✅ Tie-break confirmed: Round 4 → 3 → 2 → 1 (applied automatically on the leaderboard).
 4. **One person per team** (the representative) signs up at https://prompt-wars-gitam.vercel.app with *Register a
-   team*: team name and all 5 members' names with their roles (Pilot, two Prompt Crafters, Debugger/Verifier,
+   team*: team name and **2–4 members' names** with their roles (Pilot, up to two Prompt Crafters, Debugger/Verifier,
    Strategist/Scribe). Organizers and judges choose *Organizer / judge*;
    promote them under **Event settings → People and roles**. Check the **Teams** page, fix anything, then
-   **Finalize teams** (this also closes registration).
+   **Finalize teams** (this also closes registration; hosts can still edit/delete teams anytime).
 5. AI judge set up: Vercel has `GEMINI_API_KEY` and `SUPABASE_SERVICE_ROLE_KEY`; **Event settings → Test the AI
-   connection** says "Working". Write each round's task and judge notes on **Rounds & scoring**, and the
-   Round 2 chatbot's rules. Tell participants submissions are scored with AI assistance (Google Gemini).
+   connection** says "Working". Pre-loaded defaults on **Rounds & scoring** cover Round 1 (`R-A-I-N` 4-line scene),
+   Round 2 (`CampusVault` 7 rules, 12 msgs max), Round 3 (`SplitBook`), and Round 4 (`Tech-Fest` crisis + hidden surprise update). Tell participants submissions are scored with AI assistance (Google Gemini).
    Judges are optional now (for overrides); promote any on **Event settings → People and roles**.
 6. Overview → **Event readiness** shows all green.
 7. Rehearse once with `npm run dev:demo`.
@@ -28,9 +28,9 @@ Date, time and venue: to be confirmed.
 | Start | Check-in and sign-in | Each team's representative signs in and sees the team on Overview |
 | 3:10 | Briefing: rules + AI-platform rule | — |
 | ~3:20 | Round 1 — Prompt Golf (12 min) | **Rounds & scoring → Open round** |
-| | Round 2 — Guardrail Challenge (13 min) | Close R1 (or let the timer expire), open R2 |
-| | Round 3 — Artifact Forge (18 min) | Open R3; teams use **Round 3 checker** while building and attach their HTML; judges run the preview and/or walk to seats and tick **Local demo verified** |
-| | Round 4 — AI Survival Dilemma (18 min) | Open R4; announce the surprise update mid-round |
+| | Round 2 — Guardrail Challenge (13 min) | Close R1 (or let the timer expire), open R2 (12 msgs max on CampusVault) |
+| | Round 3 — Artifact Forge (18 min) | Open R3 (SplitBook); teams use **Round 3 checker** while building and attach their HTML; judges run the preview and/or walk to seats and tick **Local demo verified** |
+| | Round 4 — AI Survival Dilemma (18 min) | Open R4 (Tech-Fest crisis); wait ~5–6 min, then release the hidden surprise update cleanly mid-round |
 | | Judging catch-up | **Round tracker** / Overview judging queue |
 | ~4:45 | Results | Back up, then show the leaderboard |
 

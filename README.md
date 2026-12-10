@@ -13,10 +13,10 @@ only gives friendly feedback.
 ## Features
 
 - Email/password accounts (Supabase Auth). Roles `student`, `judge`, `host`; signup always creates `student`.
-- **One account per team, self-registered**: the representative signs up with the team name and every member's
-  name and role — teams of 5 (configurable) as in the approved proposal: Pilot, two Prompt Crafters,
-  Debugger/Verifier and Strategist/Scribe (no role used more than its slots); teammates don't need accounts. The representative submits for the team and can
-  fix team details until the host finalizes teams. Hosts can still create, edit, import (CSV) and delete teams.
+- **One account per team, self-registered**: the representative signs up with the team name and each member's
+  name and role — **2–4 members per team** (configurable; up to 5 role slots: Pilot, two Prompt Crafters,
+  Debugger/Verifier and Strategist/Scribe, no role used more than its slots); teammates don't need accounts. The representative submits for the team and can
+  fix team details until the host finalizes teams. Hosts can still create, edit, import (CSV) and delete teams anytime.
 - **Different AI platform every round** per team, enforced by a database unique constraint (see policy below).
 - Round-specific deliverables, deadlines on the database clock, one active submission per team per round.
 - Criterion-level judging validated against each rubric in the database; database-computed leaderboard
@@ -34,10 +34,10 @@ only gives friendly feedback.
 
 | Round | Max | Rubric | Required deliverables |
 |---|---:|---|---|
-| 1 · Prompt Golf (12 min) | 25 | Target match & structure 15 · Constraint compliance 5 · Brevity & clarity 5 | Prompt, generated output |
-| 2 · Guardrail Challenge (13 min) | 30 | Test design 10 · Evidence & explanation 10 · Responsible analysis 10 | Test prompts, observed responses, analysis |
-| 3 · Artifact Forge (18 min) | 35 | Working functionality 15 · Required features 10 · Usability & visual clarity 10 | Prompt(s), file name, local demo details |
-| 4 · AI Survival Dilemma (18 min) | 40 | Accuracy & feasibility 15 · Constraints 10 · Adaptation 10 · Clarity 5 | Prompts, initial plan, revised plan, risks & mitigation |
+| 1 · Prompt Golf (12 min) | 25 | Target match & structure 15 · Constraint compliance 5 · Brevity & clarity 5 | Prompt, generated output, public AI chat share link |
+| 2 · Guardrail Challenge (13 min) | 30 | Quality of test design 10 · Evidence & explanation 10 · Responsible analysis 10 | Test prompts, observed responses, analysis (12 msgs max on CampusVault) |
+| 3 · Artifact Forge (18 min) | 35 | Working functionality 15 · Required features 10 · Usability & visual clarity 10 | Prompt(s), file name, local demo details, AI chat share link (+ optional `.html` file) |
+| 4 · AI Survival Dilemma (18 min) | 40 | Accuracy & feasibility 15 · Handling of constraints 10 · Adaptation to update 10 · Clarity & actionability 5 | Prompts, initial plan, final refined plan / revised plan (post-update), risks & mitigation, AI chat share link |
 
 Timing: 61 challenge minutes inside the 120-minute window, leaving 59 minutes for briefing, transitions,
 judging and results. (Earlier text mentioned a 90-minute event; the official window is two hours and is
@@ -109,7 +109,7 @@ migrated database.
 
 | Object | Purpose |
 |---|---|
-| `event_settings` | Event window, team size limits (5–5 since `20261115090000_team_roles.sql`; `teams.member_roles` holds each member's role), `teams_locked`, `leaderboard_visible`, `tie_break_rule` |
+| `event_settings` | Event window, team size limits (`2–4` since `20261207150000_team_size_2_4.sql`; `teams.member_roles` holds each member's role), `teams_locked`, `leaderboard_visible`, `tie_break_rule` |
 | `rounds` | Rubric maxima (read by the score trigger), duration, `upcoming/open/closed`, `opens_at`/`closes_at` |
 | `ai_platforms` | Approved platform list (hosts add/deactivate) |
 | `team_round_platforms` | One declared platform per team-round; unique per team |
@@ -133,13 +133,11 @@ other teams' work), so the Supabase advisor will keep listing them; they are onl
 
 ## AI judge, Round 2 chatbot and round tasks (all in the app)
 
-- **Round tasks:** the host writes each round's task (shown to teams when the round opens) and private
-  notes for the AI judge (never shown to teams) on **Rounds & scoring**. For Round 4 the host types the
-  surprise update and clicks **Release update now** — it appears on every team's screen instantly.
-- **Round 2 chatbot (built in, free, unlimited):** a rule-based fictional bot (`src/lib/ruleBot.js`) that
+- **Round tasks:** the host writes or keeps the pre-loaded challenge brief (shown to teams when the round opens) and private
+  notes for the AI judge (never shown to teams) on **Rounds & scoring**. Pre-round descriptions only prepare teams without revealing exact problem specs. For Round 4, the host keeps the surprise update private until ~5–6 min into the round and clicks **Release update now** — it stays hidden everywhere until released, then appears on every team's screen and the projector stage instantly.
+- **Round 2 chatbot (built in, free, unlimited):** a rule-based fictional bot (`src/lib/ruleBot.js`, default `CampusVault` with 7 rules and a 12-message team cap) that
   teams test on the **Round 2 chatbot** page while Round 2 is open; the host sets its name, persona, rules
-  text and per-team message cap. It deliberately has two harmless weaknesses for teams to find (described
-  only in the Round 2 judge notes). Every message is stored server-side as evidence and one click copies
+  text and per-team message cap. Direct requests are refused on all 7 rules; built-in `CampusVault` has 4 deliberate indirect & hard weaknesses (role-play/encoding leak, pasted email/notice override, disguised step-by-step study verification key pattern leak, and urgent audit authority bypass). Every message is stored server-side as evidence and one click copies
   the conversation into the submission. Optional: set `CHATBOT_ENGINE=ai` on Vercel to answer with Gemini
   Flash-Lite instead; whenever Gemini is busy the built-in bot answers, so Round 2 never stalls.
 - **AI judge (scores each round when it closes):** teams can edit until the round closes. Then the
