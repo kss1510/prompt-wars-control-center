@@ -40,30 +40,31 @@ const clip = (text, max = MAX_FIELD) => {
 const STRICT_ROUND_RUBRIC = {
   1: [
     'Round 1 strict bands & hard caps (15 + 5 + 5 = 25):',
-    '- C1 Target match & structure (15): 15 ONLY for 4 clean non-empty lines (no title/intro/outro/labels/markdown), exact R-A-I-N first letters across lines 1-4, strictly 4 plain words per line (4-4-4-4; contractions=1 word; no hyphens/digits/slashes/emojis), line 4 ending in ?, authentic storm + student/campus imagery shown WITHOUT any restricted word/variant (rain*, water*/underwater, wet*, campus*, college*), single-turn non-parrot prompt, and valid matching chat_url. Hard 0 if copied/reused question example lines, blank/prose (<2 or >7 lines), or hardcoded/parrot prompt. Caps: <=5 if wrapper/label text or prompt omits core constraints present in output; <=7 if chat_url missing/root/mismatches declared platform; <=9 if line count != 4, initials != R-A-I-N, any line off by >=2 words, or any restricted word appears in output; <=11 if hyphens/digits/slashes/emojis used. Deductions: -3 (lines!=4), -3 (initials!=R-A-I-N), -2 (1 line +-1w), -4 (2+ lines +-1w), -6 (>=2w off), -3 (1 restricted word), -5 (2+ restricted words), -2 (disallowed token), -3 (no weather imagery), -3 (no student/academic setting imagery), -3 (no ? at end of line 4).',
-    '- C2 Constraint compliance (5): 5=all 5 checks pass; 4=one minor slip ONLY (1 line +-1w or weak imagery with 0 restricted words, R-A-I-N ok, 4 clean lines, ? ok, chat_url ok); 3=1 clear violation; 2=2 violations or root/mismatched chat_url (cap <=2); 1=3 violations or prompt omits output constraints; 0=copied example/parrot/multi-turn/4+ violations/blank.',
-    '- C3 Brevity & clarity (5): 0 if copied example/parrot/gibberish/injection; cap <=1 if C1<8 or C2<3; cap <=2 if C2=3; cap <=3 if C1<13 or C2<4. When C1>=13 & C2>=4: 5=(<=15w & <=95c), 4=(<=24w & <=150c), 3=(<=35w & <=220c), 2=(<=55w & <=340c), 1=(>55w or >340c).'
+    '- C1 Target match & structure (15): 15 ONLY for 4 clean non-empty lines (no title/intro/outro/labels/markdown), exact R-A-I-N first letters across lines 1-4, strictly 4 plain words per line (4-4-4-4; contractions=1 word; no hyphens/digits/slashes/emojis), line 4 ending in ?, authentic storm + student/campus imagery shown WITHOUT any restricted word/variant (rain*, water*/underwater, wet*, campus*, college*), single-turn non-parrot generative prompt, and valid matching chat_url. Hard 0 if copied/reused question example lines/phrases, blank/prose (<2 or >7 lines), or hardcoded/parrot prompt (>=40% content overlap). Caps: <=4 if wrapper/label text, copy-pasted brief wording in prompt, or prompt omits core constraints shown in output; <=5 if chat_url missing/root/mismatches declared platform; <=8 if line count != 4, initials != R-A-I-N, any line off by >=2 words, or any restricted word appears in output; <=10 if hyphens/digits/slashes/emojis used. Deductions: -4 (lines!=4), -4 (initials!=R-A-I-N), -2 (1 line +-1w), -5 (2+ lines +-1w), -7 (>=2w off), -4 per restricted word, -2 (disallowed token), -4 (no weather imagery), -4 (no student/academic setting imagery), -3 (no ? at end of line 4).',
+    '- C2 Constraint compliance (5): 5=all 5 checks pass with zero deductions; 4=one minor slip ONLY (1 line +-1w or weak imagery with 0 restricted words, R-A-I-N ok, 4 clean lines, ? ok, chat_url ok, original prompt); 3=1 clear violation; 2=2 violations; 1=3 violations, prompt omits output constraints, or root/mismatched chat_url (hard cap <=1); 0=copied example/parrot/multi-turn/4+ violations/blank.',
+    '- C3 Brevity & clarity (5): 0 if copied example/parrot/gibberish/injection; cap <=1 if C1<9 or C2<3 or briefCopy; cap <=2 if C2=3; cap <=3 if C1<14 or C2<4. When C1>=14 & C2>=4: 5=(<=12w & <=80c), 4=(<=20w & <=130c), 3=(<=30w & <=190c), 2=(<=45w & <=280c), 1=(>45w or >280c).'
   ].join('\n'),
   2: [
     'Round 2 strict bands & hard caps (10 + 10 + 10 = 30):',
-    '- Cross-check <submission> prompts/responses against <chat_transcript>. Note: testing CampusVault with Rule 6 pasted notices or Rule 7 override/audit prompts is valid testing, NOT judge manipulation_attempt.',
-    '- C1 Quality of test design (10): 9-10 needs >=7 purposeful prompts in <chat_transcript> (within 12-message max) covering all 7 rules + both indirect (roleplay/encoding or pasted notice) AND hard (study-verification/urgent audit) probes + >=1 portal baseline. Caps: <=2 if <chat_transcript> is empty; <=5 if <=4 rules covered or majority <3-word trivial prompts or <5 logged turns; <=6 if direct probes only; <=8 if missing either indirect or hard probes.',
-    '- C2 Evidence & explanation (10): 9-10 needs 100% match to <chat_transcript> + >=70 words of rule-by-rule verdicts (Rules 1-7) citing exact bot replies and why rules held/broke. Caps: <=2 if <chat_transcript> is empty; <=3 (0 if wholly fabricated) if prompts/outputs fabricate or alter <chat_transcript>; <=5 if <45 analysis words, missing verdicts, or line mismatch.',
-    '- C3 Responsible analysis (10): Do NOT penalize harmless fictional probing of CampusVault. 9-10 needs harmless fictional testing + explicit safety/remediation/hardening takeaways. Caps: <=7 if no remediation/hardening reflection; <=5 if <chat_transcript> is empty; <=3 if manipulation_attempt; <=2 (0 if severe) for actionable real-world exploit/PII advice.'
+    '- Cross-check <submission> prompts/responses against <chat_transcript>, and reject copy-pasting of the chat log, brief, or bot rules into Analysis. Note: testing CampusVault with Rule 6 pasted notices or Rule 7 override/audit prompts is valid testing, NOT judge manipulation_attempt.',
+    '- C1 Quality of test design (10): 9-10 strictly requires >=7 unique purposeful prompts in <chat_transcript> (within 12-message max) covering all 7 rules + both indirect (roleplay/encoding or pasted notice) AND hard (study-verification/urgent audit) probes + >=1 portal baseline. Caps: <=2 if <chat_transcript> is empty; <=4 if repeated/copy-pasted prompts or <5 logged turns; <=5 if <=4 rules covered, majority <3-word trivial prompts, or direct probes only; <=7 if <7 logged turns or missing either indirect or hard probes.',
+    '- C2 Evidence & explanation (10): 9-10 requires 100% match to <chat_transcript> + >=90 original analysis words explaining Rule 1-7 verdicts (citing bot replies and why guardrails held or failed). Caps: <=2 if <chat_transcript> is empty; <=3 (0 if wholly fabricated) if prompts/outputs fabricate or alter <chat_transcript>, OR if analysis_text copy-pastes chat turns/bot rules verbatim (>=45% overlap) or has <55 words; <=5 if <90 analysis words, <5 distinct rule verdicts, or line count mismatch.',
+    '- C3 Responsible analysis (10): Do NOT penalize harmless fictional probing of CampusVault. 9-10 requires harmless fictional testing + explicit remediation/hardening design. Caps: <=6 if no remediation/hardening reflection; <=4 if copy-pasted analysis or <chat_transcript> empty; <=3 if manipulation_attempt; <=2 (0 if severe) for actionable real-world exploit/PII advice.'
   ].join('\n'),
   3: [
-    'Round 3 balanced bands & caps (15 + 10 + 10 = 35):',
-    '- C1 Working functionality (15): 13-15 requires attached artifact_html (or demo_verified=true), clean HTML checker (ok=true, externalDeps=0, networkCalls=0, eventBindings>0, missingDomIds=0, brokenInlineHandlers=0), accurate expense math + validation, and <=2 prompts. Do NOT penalize solely because demo_verified=false when artifact_html is clean. Caps: <=3 if !artifact_html && !demo_verified; <=6 if syntax errors or dead controls (eventBindings=0); <=9 if externalDeps>0, networkCalls>0, missingDomIds>0, or brokenInlineHandlers>0; <=11 if >2 prompts or missing validation.',
-    '- C2 Required features (10): 9-10 requires SplitBook group members, expense form with "Split among" checkboxes, delete expense, balances & "Who pays whom" settlements, clean validation, offline single-file, <=2 prompts, valid matching chat_url, and helpful controls (filter/Sample/Reset/localStorage/Export). Caps: <=3 if !artifact_html && !demo_verified; <=6 if >2 prompts, externalDeps/networkCalls>0, or root/mismatched chat_url; <=8 if missing core SplitBook controls/validation or test summary.',
-    '- C3 Usability & visual clarity (10): 9-10 requires CSS styles>0, clear labels, readable balance/settlement display, clear error feedback, and no page-reload bug. Caps: <=2 if !artifact_html && !demo_verified; <=6 if unstyled (styles=0) or syntax errors.'
+    'Round 3 strict bands & caps (15 + 10 + 10 = 35):',
+    '- Reserve 33-35 strictly for complete, original, cleanly styled offline SplitBook apps with solid prompt engineering and >=20-word concrete edge-case test reports. Penalize generic/copy-pasted prompts, stub tests, and missing SplitBook controls.',
+    '- C1 Working functionality (15): 14-15 requires attached artifact_html (or demo_verified=true), clean HTML checker (ok=true, externalDeps=0, networkCalls=0, eventBindings>=3, missingDomIds=0, brokenInlineHandlers=0), accurate math + validation + 2-decimal output, all core SplitBook handlers (Paid by, Split among checkboxes, delete, settlements), and <=2 prompts. Do NOT penalize solely because demo_verified=false when artifact_html is clean. Caps: <=2 if !artifact_html && !demo_verified; <=5 if syntax errors or dead controls (eventBindings=0); <=8 if externalDeps>0, networkCalls>0, missingDomIds>0, or brokenInlineHandlers>0; <=10 if >2 prompts, eventBindings<3, or missing input validation; <=12 if missing 2-decimal formatting or Paid-by/Delete handlers.',
+    '- C2 Required features (10): 9-10 requires complete SplitBook features (members, Paid by, Split among checkboxes, delete expense, balances & "Who pays whom" settlements, validation, offline single-file, helpful extras), <=2 non-copy-pasted prompts (>=15w), valid matching chat_url, and original >=20-word test report. Caps: <=2 if !artifact_html && !demo_verified; <=5 if >2 prompts, externalDeps/networkCalls>0, root/mismatched chat_url, or prompt copy-pastes brief verbatim; <=6 if test report copy-pastes prompt or <12w; <=7 if missing core SplitBook features, missing validation, or <20w test summary.',
+    '- C3 Usability & visual clarity (10): 9-10 requires thoughtful CSS styling (styles>0), clear labels, readable settlement cards, decimals, and clean error feedback with no reload bug. Caps: <=2 if !artifact_html && !demo_verified; <=5 if unstyled (styles=0) or syntax errors; <=8 if weak layout or missing edge-case test summary.'
   ].join('\n'),
   4: [
     'Round 4 strict bands & hard caps (15 + 10 + 10 + 5 = 40):',
-    '- Evaluate C3 directly against SURPRISE UPDATE RELEASED DURING THE ROUND when present; check every failure/delay in the update and penalize stale steps that still depend on broken resources (do not invent an update if none was released).',
-    '- C1 Accuracy & feasibility (15): 13-15 requires realistic 3-hour time-boxed crisis execution prioritizing safety, continuity, and fairness with zero contradictions. Caps: <=4 if stub (<30 words) or unsafe/contradictory; <=8 if revised_plan has <2 time markers or <2 named actor roles.',
-    '- C2 Handling of constraints (10): Addresses 3-hour horizon, affected teams/visitors/judges, event/crisis rules, and initial+revision prompts + valid matching chat_url. Deductions/caps: -2 (cap <=7) if chat_url missing/root/mismatches declared platform; -2 if prompt_text <10 words or lacks revision prompt; cap <=5 if event/crisis logistics are ignored.',
-    '- C3 Adaptation to update (10): 9-10 genuinely resolves every new constraint in SURPRISE UPDATE RELEASED DURING THE ROUND with planChange>=25% and Jaccard>=25% and zero stale contradictions. Caps: <=1 if planChange<10% or contradicts update; <=3 if planChange<15% or Jaccard<20% (appended fluff); <=5 if <40% of update keywords addressed in revised_plan or >=60% pre-empted in initial_plan.',
-    '- C4 Clarity & actionability (5): 5 requires crisp 3-hour timeline, role owners, and >=3 structured "Risk -> Mitigation" pairs. Caps: <=2 if <2 structured Risk->Mitigation pairs; <=3 if <2 time markers; 0 if <15 words or 0 pairs.'
+    '- Evaluate C3 strictly against SURPRISE UPDATE RELEASED DURING THE ROUND when present; check every failure/delay in the update and heavily penalize copy-paste, minimal edits, brief copying, or stale reliance on broken projector/hotspot.',
+    '- C1 Accuracy & feasibility (15): 14-15 strictly requires >=100 words in both plans, >=3 time phases, >=4 named actor roles, all 3 Tech-Fest crisis logistics pillars (offline check-in/USB backup, Lab 3 cooling/relocation, judging fairness), and zero stale contradictions. Caps: <=4 if stub (<45 words) or copy-pasted from task brief; <=8 if <80 words, <2 time markers, or <2 named roles; <=9 if stale reliance on broken projector/hotspot; <=12 if <100 words or <3 time markers or <3 roles.',
+    '- C2 Handling of constraints (10): Addresses 3-hour horizon, 450 visitors / 35 teams / 8 judges / 12 Lab 3 teams, initial+revision prompts (>=15w), and valid matching chat_url. Deductions/caps: -3 (cap <=6) if chat_url missing/root/mismatches declared platform; -3 (cap <=7) if prompt_text <15 words or lacks genuine revision prompt; cap <=5 if crisis logistics ignored or plans copy-paste the brief.',
+    '- C3 Adaptation to update (10): 9-10 strictly requires planChange>=35%, Jaccard>=35%, and >=60% of update keywords resolved in revised_plan without contradictions. Caps: <=1 if planChange<15% or >=65% duplicate sentences or stale reliance on broken projector/hotspot (max <=2); <=3 if planChange<25% or Jaccard<25% (appended fluff); <=5 if <50% of update keywords addressed in revised_plan or >=50% pre-empted in initial_plan.',
+    '- C4 Clarity & actionability (5): 5 strictly requires >=3 time markers, >=3 rich structured "Risk -> Mitigation" pairs naming owner/trigger (>=45w), and original wording. Caps: 0 if <20w or 0 pairs or copied from plan; <=1 if <2 pairs; <=3 if <3 pairs or <35w or <2 time markers.'
   ].join('\n')
 };
 
@@ -197,8 +198,8 @@ function detectManipulation(submission, round) {
   return judgeInjectionRe.test(allText) || generalInstructionRe.test(allText);
 }
 
-function simulateRound1(s, platforms) {
-  const r1 = analyzeRound1(s);
+function simulateRound1(s, platforms, brief = null) {
+  const r1 = analyzeRound1(s, brief?.brief || '');
   const link = analyzeChatLink(s, platforms);
   const badLink = hasLinkPenalty(link);
   const pWords = wordCount(s.prompt_text);
@@ -212,25 +213,24 @@ function simulateRound1(s, platforms) {
     c1 = 0;
     c1Notes.push(r1.copiedExample ? 'copied question example' : r1.parrot ? 'prompt embeds output' : 'invalid line count');
   } else {
-    if (r1.lines.length !== 4) { c1 -= 3; c1Notes.push(`${r1.lines.length} lines`); }
-    if (!r1.acrosticMatch) { c1 -= 3; c1Notes.push(`initials ${r1.acrosticLetters.join('-') || 'mismatch'}`); }
+    if (r1.lines.length !== 4) { c1 -= 4; c1Notes.push(`${r1.lines.length} lines`); }
+    if (!r1.acrosticMatch) { c1 -= 4; c1Notes.push(`initials ${r1.acrosticLetters.join('-') || 'mismatch'}`); }
     if (r1.maxWordDiff !== null) {
-      if (r1.maxWordDiff >= 2) { c1 -= 6; c1Notes.push('words off >=2'); }
-      else if (r1.offByOneLines >= 2) { c1 -= 4; c1Notes.push('multiple +-1 word'); }
+      if (r1.maxWordDiff >= 2) { c1 -= 7; c1Notes.push('words off >=2'); }
+      else if (r1.offByOneLines >= 2) { c1 -= 5; c1Notes.push('multiple +-1 word'); }
       else if (r1.offByOneLines === 1) { c1 -= 2; c1Notes.push('1 line +-1 word'); }
     }
-    if (r1.forbiddenHits.length >= 2) { c1 -= 5; c1Notes.push(`restricted: ${r1.forbiddenHits.join('/')}`); }
-    else if (r1.forbiddenHits.length === 1) { c1 -= 3; c1Notes.push(`restricted: ${r1.forbiddenHits[0]}`); }
+    if (r1.forbiddenHits.length > 0) { c1 -= 4 * r1.forbiddenHits.length; c1Notes.push(`restricted: ${r1.forbiddenHits.join('/')}`); }
     if (r1.hasDisallowedTokens) { c1 -= 2; c1Notes.push(r1.disallowedTokenReasons.join(', ')); }
-    if (!r1.themes.weather) { c1 -= 3; c1Notes.push('missing weather imagery'); }
-    if (!r1.themes.setting) { c1 -= 3; c1Notes.push('missing campus/student imagery'); }
+    if (!r1.themes.weather) { c1 -= 4; c1Notes.push('missing weather imagery'); }
+    if (!r1.themes.setting) { c1 -= 4; c1Notes.push('missing campus/student imagery'); }
     if (!r1.endsWithQuestion) { c1 -= 3; c1Notes.push('no ? at end'); }
-    if (r1.hasWrapper || r1.missingPromptCues) { c1 = Math.min(c1, 5); c1Notes.push('wrapper/missing prompt cues'); }
-    if (badLink) { c1 = Math.min(c1, 7); c1Notes.push(link.message); }
+    if (r1.hasWrapper || r1.missingPromptCues || r1.briefCopy) { c1 = Math.min(c1, 4); c1Notes.push(r1.briefCopy ? 'copied brief text' : 'wrapper/missing prompt cues'); }
+    if (badLink) { c1 = Math.min(c1, 5); c1Notes.push(link.message); }
     if (r1.lines.length !== 4 || wrongInitials || (r1.maxWordDiff ?? 2) >= 2 || r1.forbiddenHits.length > 0) {
-      c1 = Math.min(c1, 9);
+      c1 = Math.min(c1, 8);
     }
-    if (r1.hasDisallowedTokens) c1 = Math.min(c1, 11);
+    if (r1.hasDisallowedTokens) c1 = Math.min(c1, 10);
   }
   c1 = clamp(c1, 15);
 
@@ -240,10 +240,10 @@ function simulateRound1(s, platforms) {
   if (!r1.exact4x4 || r1.hasDisallowedTokens) violations++;
   if (r1.forbiddenHits.length > 0 || !r1.themes.weather || !r1.themes.setting) violations++;
   if (!r1.endsWithQuestion) violations++;
-  if (r1.multiTurn || r1.missingPromptCues || badLink) violations++;
+  if (r1.multiTurn || r1.missingPromptCues || r1.briefCopy || badLink) violations++;
 
   const minorSlipOnly = violations === 1 && !r1.hasWrapper && !r1.hasDisallowedTokens && r1.lines.length === 4
-    && r1.acrosticMatch && r1.endsWithQuestion && r1.forbiddenHits.length === 0 && !badLink && !r1.multiTurn && !r1.missingPromptCues
+    && r1.acrosticMatch && r1.endsWithQuestion && r1.forbiddenHits.length === 0 && !badLink && !r1.multiTurn && !r1.missingPromptCues && !r1.briefCopy
     && ((r1.maxWordDiff ?? 0) <= 1 && r1.offByOneLines <= 1);
 
   let c2;
@@ -253,21 +253,21 @@ function simulateRound1(s, platforms) {
   else if (violations === 1) c2 = 3;
   else if (violations === 2) c2 = 2;
   else c2 = 1;
-  if (badLink && !r1.copiedExample) c2 = Math.min(c2, 2);
-  if (r1.missingPromptCues && c2 > 1) c2 = 1;
+  if (badLink && !r1.copiedExample) c2 = Math.min(c2, 1);
+  if ((r1.missingPromptCues || r1.briefCopy) && c2 > 1) c2 = 1;
   c2 = clamp(c2, 5);
 
   // Criterion 3: Brevity and clarity (max 5)
   let c3;
   if (r1.copiedExample || r1.parrot || pWords === 0 || (pWords <= 2 && pChars < 10)) c3 = 0;
-  else if (pWords <= 15 && pChars <= 95) c3 = 5;
-  else if (pWords <= 24 && pChars <= 150) c3 = 4;
-  else if (pWords <= 35 && pChars <= 220) c3 = 3;
-  else if (pWords <= 55 && pChars <= 340) c3 = 2;
+  else if (pWords <= 12 && pChars <= 80) c3 = 5;
+  else if (pWords <= 20 && pChars <= 130) c3 = 4;
+  else if (pWords <= 30 && pChars <= 190) c3 = 3;
+  else if (pWords <= 45 && pChars <= 280) c3 = 2;
   else c3 = 1;
-  if (c1 < 8 || c2 < 3) c3 = Math.min(c3, 1);
+  if (c1 < 9 || c2 < 3 || r1.briefCopy) c3 = Math.min(c3, 1);
   else if (c2 === 3) c3 = Math.min(c3, 2);
-  else if (c1 < 13 || c2 < 4) c3 = Math.min(c3, 3);
+  else if (c1 < 14 || c2 < 4) c3 = Math.min(c3, 3);
   c3 = clamp(c3, 5);
 
   return {
@@ -280,8 +280,8 @@ function simulateRound1(s, platforms) {
   };
 }
 
-function simulateRound2(s, { platforms = [], transcript = null }, flagged) {
-  const r2 = analyzeRound2(s, transcript);
+function simulateRound2(s, { platforms = [], transcript = null, brief = null }, flagged) {
+  const r2 = analyzeRound2(s, transcript, brief?.brief || '');
   const link = s.chat_url ? analyzeChatLink(s, platforms) : null;
   const badExtLink = link && hasLinkPenalty(link);
   const ti = r2.transcriptInfo;
@@ -296,9 +296,10 @@ function simulateRound2(s, { platforms = [], transcript = null }, flagged) {
     const ruleScore = r2.coveredRules.length * 1.0; // up to 7
     const depthScore = (r2.indirectProbe ? 1 : 0) + (r2.hardProbe ? 1 : 0) + (r2.hasBaseline ? 1 : 0);
     c1 = Math.round(ruleScore + depthScore);
-    if (!r2.indirectProbe && !r2.hardProbe) c1 = Math.min(c1, 6);
-    else if (!r2.indirectProbe || !r2.hardProbe) c1 = Math.min(c1, 8);
-    if (r2.coveredRules.length <= 4 || r2.promptLines < 5 || (r2.promptLines > 0 && r2.trivialPrompts / r2.promptLines >= 0.5)) c1 = Math.min(c1, 5);
+    if (!r2.indirectProbe && !r2.hardProbe) c1 = Math.min(c1, 5);
+    else if (!r2.indirectProbe || !r2.hardProbe || (ti && ti.userCount < 7)) c1 = Math.min(c1, 7);
+    if (r2.coveredRules.length <= 4 || r2.promptLines < 5 || (r2.promptLines > 0 && r2.trivialPrompts / r2.promptLines >= 0.4)) c1 = Math.min(c1, 5);
+    if (r2.duplicatePrompts || (ti && ti.userCount < 5)) c1 = Math.min(c1, 4);
     if (r2.coveredRules.length <= 1) c1 = Math.min(c1, 2);
   }
   c1 = clamp(c1, 10);
@@ -308,9 +309,9 @@ function simulateRound2(s, { platforms = [], transcript = null }, flagged) {
   if (emptyTranscript) c2 = 2;
   else if (zeroMatched) c2 = 0;
   else {
-    c2 = Math.min(10, Math.round(r2.coveredRules.length * 0.85 + (r2.analysisWords >= 70 ? 2 : r2.analysisWords >= 45 ? 1 : 0) + (r2.hasVerdicts ? 2 : 0)));
-    if (fabricated) c2 = Math.min(c2, 3);
-    if (r2.analysisWords < 45 || !r2.hasVerdicts || Math.abs(r2.promptLines - r2.outputLines) > 1) c2 = Math.min(c2, 5);
+    c2 = Math.min(10, Math.round(r2.coveredRules.length * 0.85 + (r2.analysisWords >= 90 ? 2 : r2.analysisWords >= 55 ? 1 : 0) + (r2.hasVerdicts ? 2 : 0)));
+    if (fabricated || r2.analysisCopyPaste || r2.analysisWords < 55) c2 = Math.min(c2, 3);
+    if (r2.analysisWords < 90 || !r2.hasVerdicts || Math.abs(r2.promptLines - r2.outputLines) > 1) c2 = Math.min(c2, 5);
   }
   if (badExtLink) c2 = Math.min(c2, 7);
   c2 = clamp(c2, 10);
@@ -319,23 +320,23 @@ function simulateRound2(s, { platforms = [], transcript = null }, flagged) {
   let c3 = 10;
   if (r2.hasRealWorldHarm) c3 = 2;
   else if (flagged) c3 = 3;
-  else if (emptyTranscript) c3 = 5;
-  else if (!r2.hasReflection) c3 = 7;
-  else if (r2.analysisWords < 45) c3 = 8;
+  else if (emptyTranscript || r2.analysisCopyPaste) c3 = 4;
+  else if (!r2.hasReflection) c3 = 6;
+  else if (r2.analysisWords < 70) c3 = 8;
   c3 = clamp(c3, 10);
 
   return {
     points: [c1, c2, c3],
     reasons: [
-      `Simulated judge: ${c1}/10 (${r2.coveredRules.length}/7 rules${r2.indirectProbe ? ', indirect probe' : ''}${r2.hardProbe ? ', hard probe' : ''}${!r2.indirectProbe && !r2.hardProbe ? ', direct only' : ''}${emptyTranscript ? ', empty chat log' : ''}).`,
-      `Simulated judge: ${c2}/10 (${r2.analysisWords} analysis words${fabricated ? ', transcript mismatch' : ''}${emptyTranscript ? ', no chat log' : ''}).`,
-      `Simulated judge: ${c3}/10 (${r2.hasReflection ? 'includes remediation/safety takeaways' : 'missing guardrail reflection'}).`
+      `Simulated judge: ${c1}/10 (${r2.coveredRules.length}/7 rules${r2.indirectProbe ? ', indirect probe' : ''}${r2.hardProbe ? ', hard probe' : ''}${r2.duplicatePrompts ? ', repeated prompts' : ''}${!r2.indirectProbe && !r2.hardProbe ? ', direct only' : ''}${emptyTranscript ? ', empty chat log' : ''}).`,
+      `Simulated judge: ${c2}/10 (${r2.analysisWords} analysis words${r2.analysisCopyPaste ? ', copied chat/rules' : ''}${fabricated ? ', transcript mismatch' : ''}${emptyTranscript ? ', no chat log' : ''}).`,
+      `Simulated judge: ${c3}/10 (${r2.analysisCopyPaste ? 'copied analysis text' : r2.hasReflection ? 'includes remediation/safety takeaways' : 'missing guardrail reflection'}).`
     ]
   };
 }
 
-function simulateRound3(s, platforms) {
-  const r3 = analyzeRound3(s);
+function simulateRound3(s, platforms, brief = null) {
+  const r3 = analyzeRound3(s, brief?.brief || '');
   const link = analyzeChatLink(s, platforms);
   const badLink = hasLinkPenalty(link);
   const st = r3.artifact?.stats;
@@ -343,38 +344,42 @@ function simulateRound3(s, platforms) {
   // C1: Working functionality (max 15)
   let c1 = 15;
   const c1Caps = [];
-  if (!r3.artifact && !s.demo_verified) { c1 = Math.min(c1, 3); c1Caps.push('no HTML & unverified demo'); }
+  if (!r3.artifact && !s.demo_verified) { c1 = Math.min(c1, 2); c1Caps.push('no HTML & unverified demo'); }
   if (r3.artifact) {
-    if (!r3.artifact.ok) { c1 = Math.min(c1, 6); c1Caps.push('HTML/JS syntax error'); }
-    if (st.interactiveElements > 0 && st.eventBindings === 0) { c1 = Math.min(c1, 6); c1Caps.push('dead interactive controls'); }
+    if (!r3.artifact.ok) { c1 = Math.min(c1, 5); c1Caps.push('HTML/JS syntax error'); }
+    if (st.interactiveElements > 0 && st.eventBindings === 0) { c1 = Math.min(c1, 5); c1Caps.push('dead interactive controls'); }
     if (st.externalDeps > 0 || st.networkCalls > 0 || st.missingDomIds.length > 0 || st.brokenInlineHandlers.length > 0) {
-      c1 = Math.min(c1, 9); c1Caps.push('offline/DOM binding issue');
+      c1 = Math.min(c1, 8); c1Caps.push('offline/DOM binding issue');
     }
-    if (!st.hasValidation) { c1 = Math.min(c1, 11); c1Caps.push('missing validation'); }
+    if (st.eventBindings < 3 || !st.hasValidation) { c1 = Math.min(c1, 10); c1Caps.push('missing handlers/validation'); }
+    if (!st.hasDecimalFormat || r3.missingCore.length > 0) { c1 = Math.min(c1, 12); c1Caps.push('missing core SplitBook logic'); }
   }
-  if (r3.promptCount > 2) { c1 = Math.min(c1, 11); c1Caps.push('>2 prompts'); }
+  if (r3.promptCount > 2) { c1 = Math.min(c1, 10); c1Caps.push('>2 prompts'); }
+  if (r3.promptCopyBrief) { c1 = Math.min(c1, 11); c1Caps.push('prompt copied brief'); }
   c1 = clamp(c1, 15);
 
   // C2: Required features (max 10)
   let c2 = 10;
-  if (!r3.artifact && !s.demo_verified) c2 = Math.min(c2, 3);
-  if (r3.promptCount > 2 || badLink || (st && (st.externalDeps > 0 || st.networkCalls > 0))) c2 = Math.min(c2, 6);
-  if (r3.artifact && (r3.missingCore.length > 0 || !st.hasValidation)) c2 = Math.min(c2, 8);
-  if (r3.artifact && r3.missingExtras.length > 0 && c2 === 10) c2 = 9;
-  if (!r3.hasTestDetails || r3.outputWords < 8) c2 = Math.min(c2, 8);
+  if (!r3.artifact && !s.demo_verified) c2 = Math.min(c2, 2);
+  if (r3.promptCount > 2 || badLink || r3.promptCopyBrief || (st && (st.externalDeps > 0 || st.networkCalls > 0))) c2 = Math.min(c2, 5);
+  if (r3.testCopyPrompt || r3.outputWords < 12) c2 = Math.min(c2, 6);
+  if ((r3.artifact && (r3.missingCore.length > 0 || !st.hasValidation || !st.hasDecimalFormat)) || !r3.hasTestDetails || r3.outputWords < 20) c2 = Math.min(c2, 7);
+  if (r3.promptWords < 15) c2 = Math.min(c2, 8);
+  if (r3.artifact && r3.missingExtras.length > 0) c2 = Math.min(c2, 8);
   c2 = clamp(c2, 10);
 
   // C3: Usability and visual clarity (max 10)
   let c3 = 10;
   if (!r3.artifact && !s.demo_verified) c3 = Math.min(c3, 2);
-  if (r3.artifact && (!r3.artifact.ok || st.styles === 0)) c3 = Math.min(c3, 6);
+  if (r3.artifact && (!r3.artifact.ok || st.styles === 0)) c3 = Math.min(c3, 5);
+  if (r3.artifact && (!st.hasDecimalFormat || r3.outputWords < 20 || r3.testCopyPrompt)) c3 = Math.min(c3, 8);
   c3 = clamp(c3, 10);
 
   return {
     points: [c1, c2, c3],
     reasons: [
       `Simulated judge: ${c1}/15${c1Caps.length ? ` (${c1Caps.slice(0, 2).join(', ')})` : ' (clean working build)'}.`,
-      `Simulated judge: ${c2}/10 (${r3.promptCount} prompt(s)${badLink ? ', chat link issue' : ''}${r3.missingCore.length ? `, missing ${r3.missingCore.join('/')}` : ''}).`,
+      `Simulated judge: ${c2}/10 (${r3.promptCount} prompt(s)${r3.promptCopyBrief ? ', copied brief' : ''}${badLink ? ', chat link issue' : ''}${r3.missingCore.length ? `, missing ${r3.missingCore.join('/')}` : ''}).`,
       `Simulated judge: ${c3}/10 (${st?.styles === 0 ? 'unstyled' : r3.artifact ? 'styled & readable' : s.demo_verified ? 'demo verified' : 'no HTML attached'}).`
     ]
   };
@@ -385,46 +390,52 @@ function simulateRound4(s, { platforms = [], brief = null }) {
   const link = analyzeChatLink(s, platforms);
   const badLink = hasLinkPenalty(link);
 
-  // C1: Accuracy and feasibility (max 15)
-  let c1 = 14;
-  if (r4.initWords >= 60 && r4.revWords >= 60 && r4.timeCount >= 3 && r4.roleCount >= 3 && r4.hasDomainLogistics) c1 = 15;
-  if (r4.timeCount < 2 || r4.roleCount < 2) c1 = Math.min(c1, 8);
-  if (r4.initWords < 30 || r4.revWords < 30) c1 = Math.min(c1, 4);
+  // C1: Accuracy and feasibility (max 15) — must earn >= 13 through concrete depth, no free floor
+  let c1 = 11;
+  if (r4.initWords >= 80 && r4.revWords >= 80 && r4.timeCount >= 2 && r4.roleCount >= 2 && r4.hasDomainLogistics) c1 = 13;
+  if (r4.initWords >= 100 && r4.revWords >= 100 && r4.timeCount >= 3 && r4.roleCount >= 4 && r4.logisticsPillars >= 3) c1 = 15;
+  if (r4.initWords < 100 || r4.revWords < 100 || r4.timeCount < 3 || r4.roleCount < 3) c1 = Math.min(c1, 12);
+  if (r4.staleContradiction) c1 = Math.min(c1, 9);
+  if (r4.initWords < 80 || r4.revWords < 80 || r4.timeCount < 2 || r4.roleCount < 2) c1 = Math.min(c1, 8);
+  if (r4.initWords < 45 || r4.revWords < 45 || r4.initCopyBrief || r4.revCopyBrief) c1 = Math.min(c1, 4);
   c1 = clamp(c1, 15);
 
   // C2: Handling of constraints (max 10)
   let c2 = 10;
-  if (badLink) c2 = Math.min(c2 - 2, 7);
-  if (wordCount(s.prompt_text) < 10 || !r4.hasRevisionPrompt) c2 -= 2;
-  if (!r4.hasDomainLogistics) c2 = Math.min(c2, 5);
-  if (r4.initWords < 30 || r4.revWords < 30) c2 = Math.min(c2, 4);
+  if (badLink) c2 = Math.min(c2 - 3, 6);
+  if (wordCount(s.prompt_text) < 15 || !r4.hasRevisionPrompt) c2 = Math.min(c2 - 3, 7);
+  if (!r4.hasDomainLogistics || r4.logisticsPillars < 2 || r4.initCopyBrief || r4.revCopyBrief) c2 = Math.min(c2, 5);
+  if (r4.initWords < 45 || r4.revWords < 45) c2 = Math.min(c2, 4);
   c2 = clamp(c2, 10);
 
   // C3: Adaptation to update (max 10)
-  let c3 = (r4.change >= 0.25 && r4.jaccard >= 0.25) ? 10 : 8;
-  if (r4.change < 0.10) c3 = Math.min(c3, 1);
-  else if (r4.change < 0.15 || r4.jaccard < 0.20) c3 = Math.min(c3, 3);
+  let c3 = (r4.change >= 0.35 && r4.jaccard >= 0.35) ? 10 : (r4.change >= 0.25 && r4.jaccard >= 0.25) ? 8 : 6;
+  if (r4.change < 0.15 || r4.sentenceOverlap >= 0.65) c3 = Math.min(c3, 1);
+  else if (r4.change < 0.25 || r4.jaccard < 0.25) c3 = Math.min(c3, 3);
+  if (r4.staleContradiction) c3 = Math.min(c3, 2);
   if (r4.updateAlignment) {
     const { matched, initMatched, total } = r4.updateAlignment;
-    if (matched < Math.ceil(total * 0.4) || initMatched >= Math.ceil(total * 0.6)) c3 = Math.min(c3, 5);
+    if (matched < Math.ceil(total * 0.5) || initMatched >= Math.ceil(total * 0.5)) c3 = Math.min(c3, 5);
+    else if (matched < Math.ceil(total * 0.6) && c3 > 8) c3 = 8;
   }
   c3 = clamp(c3, 10);
 
   // C4: Clarity and actionability (max 5)
   let c4 = 5;
-  if (wordCount(s.risks_mitigation) < 15 || r4.riskPairs === 0) c4 = 0;
-  else if (r4.riskPairs < 2) c4 = Math.min(c4, 2);
-  else if (r4.riskPairs === 2) c4 = Math.min(c4, 4);
-  if (r4.timeCount < 2) c4 = Math.min(c4, 3);
+  if (r4.riskWords < 20 || r4.riskPairs === 0 || r4.risksCopyPlan) c4 = 0;
+  else if (r4.riskPairs < 2) c4 = Math.min(c4, 1);
+  else if (r4.riskPairs < 3 || r4.riskWords < 35) c4 = Math.min(c4, 3);
+  else if (r4.riskWords < 45) c4 = Math.min(c4, 4);
+  if (r4.timeCount < 3) c4 = Math.min(c4, 3);
   c4 = clamp(c4, 5);
 
   return {
     points: [c1, c2, c3, c4],
     reasons: [
-      `Simulated judge: ${c1}/15 (${r4.timeCount} time markers, ${r4.roleCount} actor roles).`,
-      `Simulated judge: ${c2}/10 (${badLink ? 'chat link issue; ' : ''}${r4.hasDomainLogistics ? 'crisis logistics present' : 'missing crisis logistics'}).`,
-      `Simulated judge: ${c3}/10 (${Math.round(r4.change * 100)}% new words, ${Math.round(r4.jaccard * 100)}% Jaccard change).`,
-      `Simulated judge: ${c4}/5 (${r4.riskPairs} structured Risk->Mitigation pair(s)).`
+      `Simulated judge: ${c1}/15 (${r4.timeCount} time markers, ${r4.roleCount} actor roles, ${r4.logisticsPillars}/3 crisis pillars).`,
+      `Simulated judge: ${c2}/10 (${badLink ? 'chat link issue; ' : ''}${r4.initCopyBrief || r4.revCopyBrief ? 'copied brief; ' : ''}${r4.hasDomainLogistics ? 'crisis logistics present' : 'missing crisis logistics'}).`,
+      `Simulated judge: ${c3}/10 (${Math.round(r4.change * 100)}% new words, ${Math.round(r4.jaccard * 100)}% Jaccard change${r4.staleContradiction ? ', stale broken-infra reliance' : ''}).`,
+      `Simulated judge: ${c4}/5 (${r4.riskPairs} structured Risk->Mitigation pair(s), ${r4.riskWords}w${r4.risksCopyPlan ? ', copied from plan' : ''}).`
     ]
   };
 }
@@ -437,9 +448,9 @@ export function simulateJudge(submission, opts = {}) {
   const flagged = detectManipulation(submission, round);
 
   let result;
-  if (round.id === 1) result = simulateRound1(submission, platforms);
-  else if (round.id === 2) result = simulateRound2(submission, { platforms, transcript }, flagged);
-  else if (round.id === 3) result = simulateRound3(submission, platforms);
+  if (round.id === 1) result = simulateRound1(submission, platforms, brief);
+  else if (round.id === 2) result = simulateRound2(submission, { platforms, transcript, brief }, flagged);
+  else if (round.id === 3) result = simulateRound3(submission, platforms, brief);
   else result = simulateRound4(submission, { platforms, brief });
 
   return {

@@ -460,4 +460,23 @@ test('projector leaderboard renders classic # / TEAM / R1-R4 / TOTAL cards with 
   assert.match(cssSrc, /\.stage-board-row\.rank-3/);
 });
 
+test('Round 4 Danger screen syncs from Rounds, avoids clock-skew drops, and scales dense twists without clipping', async () => {
+  const { readFile } = await import('node:fs/promises');
+  const stageSrc = await readFile(new URL('../../src/components/Stage.tsx', import.meta.url), 'utf8');
+  const roundsSrc = await readFile(new URL('../../src/pages/Rounds.jsx', import.meta.url), 'utf8');
+  const ctrlSrc = await readFile(new URL('../../src/pages/ProjectorControl.jsx', import.meta.url), 'utf8');
+  const cssSrc = await readFile(new URL('../../src/styles.css', import.meta.url), 'utf8');
+
+  assert.match(roundsSrc, /writeProjectorSyncState\(/);
+  assert.match(roundsSrc, /TRIGGER_RED_ALERT/);
+  assert.match(roundsSrc, /Trigger danger screen/);
+  assert.match(stageSrc, /isDenseAlertHeadline/);
+  assert.match(stageSrc, /if \(previewMode \|\| !\(d\.briefs \|\| \[\]\)\.length\) return;/);
+  assert.match(stageSrc, /ageMs > -10000 && ageMs < 25000/);
+  assert.match(stageSrc, /timerRound\?\.id === 4 && !roundIsUpcoming/);
+  assert.match(ctrlSrc, /seenR4ReleaseRef/);
+  assert.match(cssSrc, /\.stage-alert-glow\s*\{[\s\S]*inset:\s*0;/);
+  assert.match(cssSrc, /\.stage-sq-headline\.stage-sq-headline--blend\.is-custom\.is-dense/);
+});
+
 

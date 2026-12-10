@@ -615,7 +615,13 @@ export function createDemoApi(storage = globalThis.localStorage) {
         Object.assign(r, { status, opens_at: opensAt, closes_at: closesAt, duration_minutes: totalMins });
       }
       else if (status === 'closed') Object.assign(r, { status, closes_at: !r.closes_at || new Date(r.closes_at) > new Date() ? now() : r.closes_at });
-      else Object.assign(r, { status: 'upcoming', opens_at: null, closes_at: null, duration_minutes: nextMins });
+      else {
+        Object.assign(r, { status: 'upcoming', opens_at: null, closes_at: null, duration_minutes: nextMins });
+        if (Number(id) === 4) {
+          const b4 = db.briefs.find(x => x.round_id === 4);
+          if (b4) b4.update_released_at = null;
+        }
+      }
       audit('rounds', 'UPDATE', before, { ...r });
       save();
       return r;

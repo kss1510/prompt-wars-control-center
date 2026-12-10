@@ -828,25 +828,25 @@ export function Stage({
     }
   }, [effectiveOutputVolume, previewMode]);
 
-  // Watch Round 4 update_released_at for automatic Red Alert.
+  // Watch Round 4 update_released_at for automatic Red Alert (wait until briefs are loaded first).
   useEffect(() => {
-    if (previewMode) return;
+    if (previewMode || !(d.briefs || []).length) return;
     const releasedAt = r4Brief?.update_released_at || null;
     if (seenReleaseRef.current === undefined) {
       seenReleaseRef.current = releasedAt;
-      if (releasedAt) {
+      if (releasedAt && !isRetiredRound4Twist(r4Brief?.update_text)) {
         const ageMs = serverNow() - new Date(releasedAt).getTime();
-        if (ageMs >= 0 && ageMs < 15000) triggerRedAlert(r4Brief?.update_text);
+        if (ageMs > -10000 && ageMs < 25000) triggerRedAlert(r4Brief?.update_text);
       }
       return;
     }
     if (releasedAt && releasedAt !== seenReleaseRef.current) {
       seenReleaseRef.current = releasedAt;
-      triggerRedAlert(r4Brief?.update_text);
+      if (!isRetiredRound4Twist(r4Brief?.update_text)) triggerRedAlert(r4Brief?.update_text);
     } else if (!releasedAt) {
       seenReleaseRef.current = null;
     }
-  }, [previewMode, r4Brief?.update_released_at, r4Brief?.update_text, triggerRedAlert]);
+  }, [d.briefs, previewMode, r4Brief?.update_released_at, r4Brief?.update_text, triggerRedAlert]);
 
   const state = useMemo(
     () =>
@@ -975,6 +975,7 @@ export function Stage({
         autoView: state.autoView,
         hideStandings: state.hideStandings,
         redAlert: Boolean(redAlert),
+        redAlertData: redAlert ? { text: redAlert.text, at: redAlert.at, expiresAt: redAlert.at + 20000 } : null,
         confetti: Boolean(winnerReveal),
         missionPassed,
         winnerReveal,
@@ -1283,6 +1284,7 @@ export function Stage({
   const customAlertText = activeAlert?.text && activeAlert.text !== defaultAlertFallback ? activeAlert.text : '';
   const redAlertHeadline = customAlertText || 'ATTENTION';
   const isLongAlertHeadline = redAlertHeadline.length > 26;
+  const isDenseAlertHeadline = redAlertHeadline.length > 105;
 
   const redAlertActive = Boolean(activeAlert && !activeMissionPassed);
   const winnerRevealActive = Boolean(activeWinnerReveal && !activeMissionPassed && !redAlertActive);
@@ -1611,11 +1613,12 @@ export function Stage({
       <AnimatePresence>
         {redAlertActive && (() => {
           const alertWords = redAlertHeadline.trim().split(/\s+/).filter(Boolean);
-          const subtitleDelay = Math.min(1.15, 0.24 + alertWords.length * 0.065);
+          const wordStagger = Math.min(0.065, 1.1 / Math.max(1, alertWords.length));
+          const subtitleDelay = Math.min(1.25, 0.24 + alertWords.length * wordStagger);
           return (
             <motion.div
               key="red-alert-overlay"
-              className={`stage-sq-overlay stage-sq-overlay--blend ${fullBleedClass}`}
+              className={`stage-sq-overlay stage-sq-overlay--blend ${fullBleedClass}${isDenseAlertHeadline ? ' is-dense-alert' : ''}`}
               role="alert"
               aria-live="assertive"
               data-testid="projector-red-alert"
@@ -1662,7 +1665,7 @@ export function Stage({
                   transition={{ duration: 0.45, delay: 0.1, ease: CHOREOGRAPHY_EASE }}
                 />
 
-                <h1 className={`stage-sq-headline stage-sq-headline--blend ${isLongAlertHeadline ? 'is-custom' : ''}`}>
+                <h1 className={`stage-sq-headline stage-sq-headline--blend ${isLongAlertHeadline ? 'is-custom' : ''}${isDenseAlertHeadline ? ' is-dense' : ''}`}>
                   {alertWords.map((word, idx) => (
                     <React.Fragment key={`${activeAlert?.at || 'alert'}-${idx}-${word}`}>
                       <motion.span
@@ -1671,7 +1674,7 @@ export function Stage({
                         animate={{ opacity: 1, y: 0 }}
                         transition={{
                           duration: 0.38,
-                          delay: 0.14 + idx * 0.065,
+                          delay: 0.14 + idx * wordStagger,
                           ease: CHOREOGRAPHY_EASE
                         }}
                       >
@@ -1953,7 +1956,7 @@ export function Stage({
                           />
                         </div>
 
-                        {timerRound?.id === 4 && r4Brief?.update_released_at && r4Brief?.update_text && (
+                        {timerRound?.id === 4 && !roundIsUpcoming && r4Brief?.update_released_at && r4Brief?.update_text && (
                           <div className="stage-twist-inline">
                             <b>LIVE UPDATE:</b> {r4Brief.update_text}
                           </div>

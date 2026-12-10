@@ -116,6 +116,10 @@ test('host_reset_competition enforces host-only authorization and confirmation c
   assert.match(migrationSql, /0407/);
   assert.match(migrationSql, /revoke all on function public\.host_reset_competition\(text\) from public, anon/i);
   assert.match(migrationSql, /grant execute on function public\.host_reset_competition\(text\) to authenticated/i);
+  const resetBody = migrationSql.match(/create or replace function public\.host_reset_competition[\s\S]*?\$\$;/i)?.[0] || '';
+  for (const stmt of resetBody.matchAll(/\b(?:delete\s+from|update\s+public\.)[\s\S]*?;/gi)) {
+    assert.match(stmt[0], /\bwhere\b/i, `pg-safeupdate requires WHERE clause in: ${stmt[0]}`);
+  }
 });
 
 test('host team management RPCs allow host edits/deletes anytime while revoking trusted GUC helper', () => {
@@ -124,4 +128,8 @@ test('host team management RPCs allow host edits/deletes anytime while revoking 
   assert.match(migrationSql, /create or replace function public\.host_set_team_representative\(/i);
   assert.match(migrationSql, /create or replace function public\.host_delete_team\(p_team bigint\)/i);
   assert.match(migrationSql, /grant execute on function[\s\S]*public\.host_delete_team\(bigint\) to authenticated/i);
+});
+
+test('host_update_round clears Round 4 update_released_at when resetting Round 4 to upcoming', () => {
+  assert.match(migrationSql, /create or replace function public\.host_update_round[\s\S]*if p_round = 4 then[\s\S]*update public\.round_briefs[\s\S]*update_released_at = null[\s\S]*where round_id = 4/i);
 });

@@ -602,6 +602,42 @@ test('host sets each round’s task and private judge notes; Round 4 surprise up
   await expect(roundCard(page, 'AI Survival Dilemma').locator('.update-box')).toContainText('The generator has failed too.');
 });
 
+test('Round 4 danger screen syncs when surprise update is released, fits without overflow, and resets cleanly', async ({ page, context }) => {
+  await as(page, 'Demo Host');
+  await nav(page, 'Rounds & scoring');
+  const r4 = roundCard(page, 'AI Survival Dilemma');
+  await r4.getByRole('button', { name: 'Open round' }).click();
+
+  await nav(page, 'Projector control');
+  const popupPromise = context.waitForEvent('page');
+  await page.getByRole('button', { name: 'Launch Projector' }).click();
+  const stagePage = await popupPromise;
+  await stagePage.waitForLoadState('domcontentloaded');
+
+  // Releasing the Round 4 surprise update from Rounds & scoring triggers the Danger Screen on /projector with zero overflow.
+  await nav(page, 'Rounds & scoring');
+  await r4.getByRole('button', { name: 'Release surprise update' }).click();
+  await expect(stagePage.getByTestId('projector-red-alert')).toBeVisible({ timeout: 10000 });
+  await expect(stagePage.getByTestId('projector-red-alert')).toContainText('Auditorium main projector');
+  const noOverflow = await stagePage.getByTestId('projector-red-alert').evaluate((el) => el.scrollHeight <= el.clientHeight);
+  expect(noOverflow).toBe(true);
+
+  // Clear Alert on Projector control, then replay directly from Rounds & scoring ("Trigger danger screen").
+  await nav(page, 'Projector control');
+  await page.getByRole('button', { name: 'Clear Alert' }).click();
+  await expect(stagePage.getByTestId('projector-red-alert')).toHaveCount(0);
+
+  await nav(page, 'Rounds & scoring');
+  await r4.getByRole('button', { name: 'Trigger danger screen' }).click();
+  await expect(stagePage.getByTestId('projector-red-alert')).toBeVisible({ timeout: 10000 });
+
+  // Resetting Round 4 clears the released twist state so pre-release gating starts fresh.
+  await r4.getByRole('button', { name: 'Reset' }).click();
+  await expect(r4.getByRole('button', { name: 'Open round' })).toBeVisible();
+  await expect(r4.locator('.round-controls-meta')).toContainText('Surprise update pre-loaded and ready');
+  await stagePage.close();
+});
+
 test('immersive mode button enters fullscreen with letterbox bars, plays reveal, and exits via button or Escape', async ({ page }) => {
   await as(page, 'Demo Host');
   const sidebar = page.locator('.sidebar');

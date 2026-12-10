@@ -8442,13 +8442,21 @@ body.is-projector-body {
   animation: none;
 }
 
+.stage-sq-overlay.stage-sq-overlay--blend.is-dense-alert {
+  padding: 28px 5vw 36px;
+}
+
 .stage-sq-overlay.stage-sq-overlay--blend.is-contained {
   padding: 56px 80px;
 }
 
+.stage-sq-overlay.stage-sq-overlay--blend.is-contained.is-dense-alert {
+  padding: 36px 72px;
+}
+
 .stage-alert-glow {
   position: absolute;
-  inset: -8%;
+  inset: 0;
   pointer-events: none;
   background: radial-gradient(
     ellipse 66% 54% at 50% 48%,
@@ -8525,12 +8533,23 @@ body.is-projector-body {
   line-height: 0.98;
 }
 
+.stage-sq-headline.stage-sq-headline--blend.is-custom.is-dense {
+  font-size: clamp(1.85rem, 3.6vw, 3.85rem);
+  line-height: 1.06;
+  letter-spacing: 0.012em;
+}
+
 .stage-sq-overlay--blend.is-contained .stage-sq-headline.stage-sq-headline--blend {
   font-size: 164px;
 }
 
 .stage-sq-overlay--blend.is-contained .stage-sq-headline.stage-sq-headline--blend.is-custom {
   font-size: 94px;
+}
+
+.stage-sq-overlay--blend.is-contained .stage-sq-headline.stage-sq-headline--blend.is-custom.is-dense {
+  font-size: 58px;
+  line-height: 1.05;
 }
 
 .stage-alert-word {

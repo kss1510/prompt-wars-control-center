@@ -187,6 +187,7 @@ export function ProjectorControl({ ctx }) {
   }
   const initialSync = initialSyncRef.current;
   const lastSyncAtRef = useRef(initialSync.updatedAt || 0);
+  const seenR4ReleaseRef = useRef(undefined);
 
   const [volume, setVolume] = useState(() => {
     const pct = Math.round((initialSync.volume ?? 0.8) * 100);
@@ -336,7 +337,19 @@ export function ProjectorControl({ ctx }) {
       setConfettiBurstId(nextBurst);
     }
     if ('redAlert' in sync) {
-      setPreviewAlert(sync.redAlert?.text || null);
+      const nowTs = serverNow();
+      window.clearTimeout(alertPreviewTimerRef.current);
+      if (sync.redAlert?.text && (!sync.redAlert.expiresAt || sync.redAlert.expiresAt > nowTs)) {
+        setPreviewAlert(sync.redAlert.text);
+        if (sync.redAlert.expiresAt) {
+          alertPreviewTimerRef.current = window.setTimeout(
+            () => setPreviewAlert(null),
+            Math.max(250, sync.redAlert.expiresAt - nowTs)
+          );
+        }
+      } else {
+        setPreviewAlert(null);
+      }
     }
     if ('eventStartsAt' in sync) {
       setEventStartsAt(sync.eventStartsAt ?? null);
@@ -350,6 +363,12 @@ export function ProjectorControl({ ctx }) {
     const currentNow = serverNow();
     const currentClock = computeTimerClock(previewState.timerRound, currentNow);
     const existing = readProjectorSyncState(globalThis.localStorage, currentNow);
+    const activeExistingAlert = existing.redAlert && (!existing.redAlert.expiresAt || existing.redAlert.expiresAt > currentNow)
+      ? existing.redAlert
+      : null;
+    const syncedAlert = previewAlert
+      ? (activeExistingAlert || { text: previewAlert, at: currentNow, expiresAt: currentNow + 20000 })
+      : (existing.updatedAt > lastSyncAtRef.current ? activeExistingAlert : null);
     return {
       ...existing,
       viewOverride,
@@ -360,7 +379,7 @@ export function ProjectorControl({ ctx }) {
       missionPassed,
       winnerReveal,
       confettiBurstId,
-      redAlert: previewAlert ? (existing.redAlert || { text: previewAlert, at: currentNow, expiresAt: currentNow + 20000 }) : null,
+      redAlert: syncedAlert,
       eventStartsAt,
       activeBgmTrack,
       timerSync: previewState.timerRound
@@ -487,6 +506,19 @@ export function ProjectorControl({ ctx }) {
           }
           if ('winnerReveal' in (msg.state || {})) {
             setWinnerReveal(msg.state.winnerReveal || null);
+          }
+          if ('redAlertData' in (msg.state || {})) {
+            const alertObj = msg.state.redAlertData;
+            window.clearTimeout(alertPreviewTimerRef.current);
+            if (alertObj?.text && (!alertObj.expiresAt || alertObj.expiresAt > serverNow())) {
+              setPreviewAlert(alertObj.text);
+              alertPreviewTimerRef.current = window.setTimeout(
+                () => setPreviewAlert(null),
+                Math.max(250, (alertObj.expiresAt || serverNow() + 20000) - serverNow())
+              );
+            } else {
+              setPreviewAlert(null);
+            }
           }
         }
       } else if (msg.type === 'TENSION_ENDED') {
@@ -1017,6 +1049,45 @@ export function ProjectorControl({ ctx }) {
     return DEFAULT_ROUND_4_UPDATE;
   }, [ctx, customAlertText]);
 
+  const r4Brief = ctx.briefFor(4);
+  const r4ReleasedAt = r4Brief?.update_released_at || null;
+  const r4ReleaseText = r4Brief?.update_text || null;
+  useEffect(() => {
+    if (!(d.briefs || []).length) return;
+    const prev = seenR4ReleaseRef.current;
+    if (prev === undefined) {
+      seenR4ReleaseRef.current = r4ReleasedAt;
+      if (r4ReleasedAt && !isRetiredRound4Twist(r4ReleaseText)) {
+        const ageMs = serverNow() - new Date(r4ReleasedAt).getTime();
+        if (ageMs > -10000 && ageMs < 25000) {
+          const text = String(r4ReleaseText || '').trim() || DEFAULT_ROUND_4_UPDATE;
+          const nowTs = serverNow();
+          window.clearTimeout(alertPreviewTimerRef.current);
+          setPreviewAlert(text);
+          alertPreviewTimerRef.current = window.setTimeout(() => setPreviewAlert(null), 20000);
+          commitSyncPatch({ redAlert: { text, at: nowTs, expiresAt: nowTs + 20000 } });
+        }
+      }
+      return;
+    }
+    if (r4ReleasedAt && r4ReleasedAt !== prev) {
+      seenR4ReleaseRef.current = r4ReleasedAt;
+      if (!isRetiredRound4Twist(r4ReleaseText)) {
+        const text = String(r4ReleaseText || '').trim() || DEFAULT_ROUND_4_UPDATE;
+        const nowTs = serverNow();
+        window.clearTimeout(alertPreviewTimerRef.current);
+        setPreviewAlert(text);
+        alertPreviewTimerRef.current = window.setTimeout(() => setPreviewAlert(null), 20000);
+        commitSyncPatch(
+          { redAlert: { text, at: nowTs, expiresAt: nowTs + 20000 } },
+          connected ? { type: 'TRIGGER_RED_ALERT', text } : null
+        );
+      }
+    } else if (!r4ReleasedAt) {
+      seenR4ReleaseRef.current = null;
+    }
+  }, [commitSyncPatch, connected, d.briefs, r4ReleaseText, r4ReleasedAt]);
+
   const handleRedAlert = useCallback(() => {
     if (
       typeof window !== 'undefined' &&
@@ -1032,7 +1103,7 @@ export function ProjectorControl({ ctx }) {
     alertPreviewTimerRef.current = window.setTimeout(() => setPreviewAlert(null), 20000);
     commitSyncPatch(
       { redAlert: { text: alertText, at: nowTs, expiresAt: nowTs + 20000 } },
-      { type: 'TRIGGER_RED_ALERT', text: twist }
+      { type: 'TRIGGER_RED_ALERT', text: alertText }
     );
     if (!connected) {
       showAudioStatus(STAGE_AUDIO_HINT);

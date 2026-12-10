@@ -3,6 +3,7 @@ import { ROUNDS, DEFAULT_ROUND_4_UPDATE, roundFieldLabel } from '../data';
 import { canViewRubric, eventTiming } from '../lib/rules';
 import { serverNow, useDeadlineTick } from '../lib/clock';
 import { missingTeamsForRound, ROUND_4_DRAFT_KEY, readRound4TwistDraft, isRetiredRound4Twist } from '../lib/projectorState';
+import { openProjectorChannel, writeProjectorSyncState } from '../lib/projectorChannel';
 import { PageHead, RoundState, Field, fmtTime } from '../components/ui';
 import { ArrowCounterClockwise, ChatCircleDots, Clock, FloppyDisk, Laptop, Megaphone, Play, Plus, ShieldCheck, Stop } from '@phosphor-icons/react';
 
@@ -97,13 +98,30 @@ function RoundControls({ctx,round,brief}){
     const nextMins=Math.max(1,Math.min(120,Math.ceil(remMs/60000)+delta));
     return act(()=>api.updateRound(round.id,'open',nextMins),`Round ${round.id} extended to ${nextMins} minutes.`);
   };
+  const broadcastRedAlert=text=>{
+    const cleanText=String(text||'').trim()||DEFAULT_ROUND_4_UPDATE;
+    const nowTs=serverNow();
+    writeProjectorSyncState({redAlert:{text:cleanText,at:nowTs,expiresAt:nowTs+20000}},globalThis.localStorage,nowTs);
+    const ch=openProjectorChannel();
+    if(ch){
+      try { ch.postMessage({type:'TRIGGER_RED_ALERT',text:cleanText}); } catch { /* ignore */ }
+      try { ch.close(); } catch { /* ignore */ }
+    }
+  };
   const quickReleaseR4=async()=>{
     const text=readR4Draft(brief).text.trim()||DEFAULT_ROUND_4_UPDATE;
     if(!window.confirm(`Release this Round 4 surprise update to all teams and the projector now?\n\n"${text}"`)) return;
     const ok=await act(()=>api.updateBrief(4,{update_text:text,update_released_at:new Date().toISOString()}),'Surprise update released to all teams.');
     if(ok){
+      broadcastRedAlert(text);
       try { globalThis.localStorage?.removeItem(ROUND_4_DRAFT_KEY); } catch { /* ignore */ }
     }
+  };
+  const replayR4Alert=()=>{
+    const text=readR4Draft(brief).text.trim()||DEFAULT_ROUND_4_UPDATE;
+    if(!window.confirm(`Show the Round 4 Red Alert danger screen on the projector now?\n\n"${text}"`)) return;
+    broadcastRedAlert(text);
+    ctx.say?.('Red Alert danger screen triggered on the projector.');
   };
   const missing=round.status==='open'?missingTeamsForRound(d.teams,d.submissions,round.id):[];
   return <div className="round-controls"><div className="rubric-label">Host controls</div>
@@ -113,6 +131,7 @@ function RoundControls({ctx,round,brief}){
         {round.status==='open'&&<><button type="button" className="button small" disabled={saving} onClick={()=>extendBy(2)}><Plus size={14} weight="duotone"/> 2m</button>
           <button type="button" className="button small" disabled={saving} onClick={()=>extendBy(5)}><Plus size={14} weight="duotone"/> 5m</button>
           {round.id===4&&!brief?.update_released_at&&<button type="button" className="button small" disabled={saving} onClick={quickReleaseR4}><Megaphone size={14} weight="duotone"/> Release surprise update</button>}
+          {round.id===4&&brief?.update_released_at&&<button type="button" className="button small danger" disabled={saving} onClick={replayR4Alert}><Megaphone size={14} weight="duotone"/> Trigger danger screen</button>}
           <button className="button small" disabled={saving} onClick={()=>window.confirm(`Are you sure you want to close Round ${round.id}? Teams will no longer be able to submit or change platforms.`)&&act(()=>api.updateRound(round.id,'closed'),`Round ${round.id} closed.`)}><Stop size={14} weight="duotone"/> Close now</button></>}
         {round.status!=='upcoming'&&<button className="button small" disabled={saving} onClick={()=>window.confirm(`Are you sure you want to reset Round ${round.id}? Existing submissions are kept.`)&&act(()=>api.updateRound(round.id,'upcoming',parsedMinutes),`Round ${round.id} reset.`)}><ArrowCounterClockwise size={14} weight="duotone"/> Reset</button>}
       </div>
@@ -172,8 +191,16 @@ function TaskEditor({ctx,roundId}){
   }
   async function releaseUpdate(){
     if(!window.confirm('Release this update to every team now?')) return;
-    const ok=await act(()=>api.updateBrief(4,{update_text:update.trim(),update_released_at:new Date().toISOString()}),'Surprise update released to all teams.');
+    const text=update.trim()||DEFAULT_ROUND_4_UPDATE;
+    const ok=await act(()=>api.updateBrief(4,{update_text:text,update_released_at:new Date().toISOString()}),'Surprise update released to all teams.');
     if(ok){
+      const nowTs=serverNow();
+      writeProjectorSyncState({redAlert:{text,at:nowTs,expiresAt:nowTs+20000}},globalThis.localStorage,nowTs);
+      const ch=openProjectorChannel();
+      if(ch){
+        try { ch.postMessage({type:'TRIGGER_RED_ALERT',text}); } catch { /* ignore */ }
+        try { ch.close(); } catch { /* ignore */ }
+      }
       try { globalThis.localStorage?.removeItem(ROUND_4_DRAFT_KEY); } catch { /* ignore */ }
       setDraftSaved(false);
       setIsPreset(false);

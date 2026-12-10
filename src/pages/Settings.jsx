@@ -136,8 +136,14 @@ function DatabaseCleanupSection({ctx}){
     }
     if (!window.confirm('Complete database cleanup will permanently delete all teams, student accounts, submissions, scores, flags, Round 2 chats, and audit logs, and reset all 4 rounds to Upcoming. Host/judge accounts, round tasks, and AI platforms are kept. Continue?')) return;
     setProblem('');
+    let failure='';
     const ok=await act(async()=>{
-      await api.resetCompetition(trimmed);
+      try {
+        await api.resetCompetition(trimmed);
+      } catch (err) {
+        failure = err?.message || 'Database cleanup failed.';
+        throw err;
+      }
       clearAllSubmissionDrafts();
       writeProjectorSyncState({
         eventStartsAt: null,
@@ -151,7 +157,8 @@ function DatabaseCleanupSection({ctx}){
     if (ok){
       setCode('');
     } else {
-      setProblem('Database cleanup was not run. Check the confirmation code and try again.');
+      const codeProblem=/confirmation code/i.test(failure);
+      setProblem(codeProblem||!failure?'Database cleanup was not run. Check the confirmation code and try again.':failure);
       inputRef.current?.focus();
     }
   }

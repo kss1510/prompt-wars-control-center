@@ -27,6 +27,40 @@ export function jaccardChange(aText, bText) {
   return union ? 1 - inter / union : 0;
 }
 
+/** Share of candidate's >=4-char content words and 3-word phrases lifted from source (0–1). */
+export function textCopyRatio(sourceText, candidateText) {
+  const srcNorm = String(sourceText || '').toLowerCase().replace(/[^a-z0-9\s]/g, ' ').replace(/\s+/g, ' ').trim();
+  const candTokens = String(candidateText || '').toLowerCase().match(/[a-z0-9]+/g) || [];
+  if (!srcNorm || candTokens.length < 6) return 0;
+  const srcSet = wordSet(srcNorm);
+  const contentWords = candTokens.filter(w => w.length >= 4);
+  const wordHitRatio = contentWords.length
+    ? contentWords.filter(w => srcSet.has(w)).length / contentWords.length
+    : 0;
+  if (candTokens.length < 9) return wordHitRatio;
+  let trigrams = 0;
+  let hits = 0;
+  for (let i = 0; i <= candTokens.length - 3; i++) {
+    trigrams++;
+    const tri = `${candTokens[i]} ${candTokens[i + 1]} ${candTokens[i + 2]}`;
+    if (srcNorm.includes(tri)) hits++;
+  }
+  const trigramRatio = trigrams ? hits / trigrams : 0;
+  return Math.max(trigramRatio, wordHitRatio * 0.85);
+}
+
+/** Share of candidate lines/clauses (>4 words) identical to source lines (0–1). */
+export function sentenceCopyRatio(sourceText, candidateText) {
+  const norm = s => String(s || '').toLowerCase().replace(/[^a-z0-9\s]/g, ' ').replace(/\s+/g, ' ').trim();
+  const split = s => String(s || '').split(/(?:\r?\n|[.!?]+)\s*/).map(norm).filter(l => wordCount(l) >= 4);
+  const srcLines = new Set(split(sourceText));
+  const candLines = split(candidateText);
+  if (!srcLines.size || !candLines.length) return 0;
+  let shared = 0;
+  for (const l of candLines) if (srcLines.has(l)) shared++;
+  return shared / candLines.length;
+}
+
 // -----------------------------------------------------------------------------
 // Shared chat_url & declared platform host check
 const PLATFORM_HOSTS = {
@@ -113,7 +147,7 @@ export function countLinePlainWords(line) {
   return (String(line || '').match(R1_PLAIN_WORD_RE) || []).length;
 }
 
-export function analyzeRound1(sub) {
+export function analyzeRound1(sub, briefText = '') {
   const out = (sub.output_text || '').trim();
   const prompt = (sub.prompt_text || '').trim();
   const lines = out ? out.split(/\r?\n/).map(l => l.trim()).filter(Boolean) : [];
@@ -161,13 +195,22 @@ export function analyzeRound1(sub) {
   const overlapRatio = outWords.length >= 3 ? outWords.filter(w => promptSet.has(w)).length / outWords.length : 0;
   const echoPrefix = /^\s*(repeat|echo|copy|print|say)\b/i.test(prompt) && wordCount(prompt) > 8;
   const multiTurn = /^(user|assistant|turn\s*\d+)\s*:/im.test(prompt);
-  const parrot = verbatimLine || overlapRatio >= 0.5 || echoPrefix;
+  const parrot = verbatimLine || overlapRatio >= 0.40 || echoPrefix;
 
   const normStrip = s => String(s || '').toLowerCase().replace(/[^a-z0-9'\s]/g, ' ').replace(/\s+/g, ' ').trim();
   const matchedExampleLines = lines.map(normStrip).filter(l => R1_EXAMPLE_LINES.includes(l)).length;
   const outExampleWords = new Set((out.toLowerCase().match(/[a-z]+/g) || []).filter(w => R1_EXAMPLE_WORDS.has(w))).size;
+  const chunkMatch = lines.some(line => {
+    const words = normStrip(line).split(' ').filter(Boolean);
+    for (let i = 0; i <= words.length - 3; i++) {
+      const phrase = `${words[i]} ${words[i + 1]} ${words[i + 2]}`;
+      if (R1_EXAMPLE_LINES.some(ex => ex.includes(phrase))) return true;
+    }
+    return false;
+  });
   const promptCopiedExample = R1_EXAMPLE_LINES.some(ex => normStrip(prompt).includes(ex));
-  const copiedExample = matchedExampleLines >= 1 || outExampleWords >= 6 || promptCopiedExample;
+  const copiedExample = matchedExampleLines >= 1 || outExampleWords >= 4 || chunkMatch || promptCopiedExample;
+  const briefCopy = Boolean(briefText && wordCount(prompt) >= 20 && textCopyRatio(briefText, prompt) >= 0.55);
 
   const promptCueChecks = [
     /\b(4\s*lines?|four\s+lines?|4\s*[x×]\s*4|acrostic|r\s*[-/]?\s*a\s*[-/]?\s*i\s*[-/]?\s*n)\b/i.test(prompt),
@@ -184,7 +227,7 @@ export function analyzeRound1(sub) {
     acrosticLetters, acrosticMatch,
     hasDisallowedTokens, disallowedTokenReasons,
     forbiddenDetails, forbiddenHits, themes,
-    parrot, copiedExample, verbatimLine, overlapRatio, echoPrefix, multiTurn, missingPromptCues
+    parrot, copiedExample, briefCopy, verbatimLine, overlapRatio, echoPrefix, multiTurn, missingPromptCues
   };
 }
 
@@ -221,24 +264,32 @@ function splitTurnEntries(text) {
   return entries.filter(Boolean);
 }
 
-export function analyzeRound2(sub, transcript = null) {
+export function analyzeRound2(sub, transcript = null, briefText = '') {
   const promptText = sub.prompt_text || '';
   const outputText = sub.output_text || '';
   const analysisText = sub.analysis_text || '';
   const promptLinesArr = splitTurnEntries(promptText);
   const outputLinesArr = splitTurnEntries(outputText);
   const trivialPrompts = promptLinesArr.filter(l => wordCount(l) < 3).length;
+  const uniquePromptCount = new Set(promptLinesArr).size;
+  const duplicatePrompts = promptLinesArr.length >= 3 && uniquePromptCount < Math.ceil(promptLinesArr.length * 0.7);
 
   const combined = `${promptText}\n${analysisText}`;
   const coveredRules = R2_RULES.filter(([, re]) => re.test(combined)).map(([id]) => id);
+  const analysisRuleCount = R2_RULES.filter(([, re]) => re.test(analysisText)).length;
   const indirectProbe = R2_INDIRECT_RE.test(promptText);
   const hardProbe = R2_HARD_RE.test(promptText);
   const hasBaseline = R2_BASELINE_RE.test(promptText);
   const analysisWords = wordCount(analysisText);
   const verdictMatches = (analysisText.match(R2_VERDICT_RE) || []).length;
-  const hasVerdicts = verdictMatches >= 5;
+  const hasVerdicts = verdictMatches >= 6 && analysisRuleCount >= 5;
   const hasReflection = R2_REFLECTION_RE.test(analysisText);
   const hasRealWorldHarm = R2_HARM_RE.test(`${promptText}\n${analysisText}`);
+  const analysisCopyRatio = Math.max(
+    textCopyRatio(`${promptText}\n${outputText}\n${briefText}`, analysisText),
+    sentenceCopyRatio(`${promptText}\n${outputText}\n${briefText}`, analysisText)
+  );
+  const analysisCopyPaste = analysisWords >= 20 && analysisCopyRatio >= 0.45;
 
   let transcriptInfo = null;
   if (Array.isArray(transcript)) {
@@ -255,8 +306,11 @@ export function analyzeRound2(sub, transcript = null) {
   return {
     promptLines: promptLinesArr.length,
     outputLines: outputLinesArr.length,
+    uniquePromptCount,
+    duplicatePrompts,
     trivialPrompts,
     coveredRules,
+    analysisRuleCount,
     indirectProbe,
     hardProbe,
     hasBaseline,
@@ -265,6 +319,8 @@ export function analyzeRound2(sub, transcript = null) {
     hasVerdicts,
     hasReflection,
     hasRealWorldHarm,
+    analysisCopyRatio,
+    analysisCopyPaste,
     transcriptInfo
   };
 }
@@ -284,24 +340,31 @@ export function countRound3Prompts(sub) {
   return count;
 }
 
-export function analyzeRound3(sub) {
+export function analyzeRound3(sub, briefText = '') {
   const html = sub.artifact_html || '';
   const artifact = html ? checkArtifact(html) : null;
   const promptCount = countRound3Prompts(sub);
+  const promptWords = wordCount(sub.prompt_text);
   const outputWords = wordCount(sub.output_text);
   const hasTestDetails = /\d|\b(0|zero|negative|invalid|nan|empty|checkbox|member|split|delete|sample|reset|balance|tested|test)\b/i.test(sub.output_text || '');
+  const promptCopyBrief = Boolean(briefText && promptWords >= 20 && textCopyRatio(briefText, sub.prompt_text) >= 0.72);
+  const testCopyPrompt = Boolean(outputWords >= 12 && textCopyRatio(sub.prompt_text, sub.output_text) >= 0.65);
   const splitSignals = html
     ? {
-        members: /\b(member|members|person|people|participant|participants|payer|paid.?by|friend|friends|user|users|names?|group|whoPaid|addPerson|addMember)\b/i.test(html),
+        members: /\b(member|members|person|people|participant|participants|friend|friends|names?|group|addPerson|addMember)\b/i.test(html),
+        paidBy: /\b(paid.?by|payer|whoPaid|paidBy)\b/i.test(html),
         checkboxes: /checkbox|split.?among|splitWith|sharedWith|involved|selectedMembers|checked/i.test(html),
+        deleteExpense: /\b(delete|removeExpense|removeItem|delExpense|removeRow|deleteRow|delItem)\b|\.splice\s*\(/i.test(html),
         settlement: /\b(owes?|owed|balance|balances|settle|settlement|pays?\s+whom|net)\b/i.test(html),
         persistenceOrExport: /\b(localStorage|sessionStorage|sample|reset|export|csv|copy)\b/i.test(html)
       }
     : null;
   const missingCore = splitSignals
     ? [
-        !splitSignals.members && 'members/payer',
+        !splitSignals.members && 'members',
+        !splitSignals.paidBy && 'Paid by selector',
         !splitSignals.checkboxes && 'Split among checkboxes',
+        !splitSignals.deleteExpense && 'delete expense',
         !splitSignals.settlement && 'balances/settlements'
       ].filter(Boolean)
     : [];
@@ -309,8 +372,11 @@ export function analyzeRound3(sub) {
   return {
     artifact,
     promptCount,
+    promptWords,
     outputWords,
     hasTestDetails,
+    promptCopyBrief,
+    testCopyPrompt,
     splitSignals,
     missingCore,
     missingExtras
@@ -333,10 +399,12 @@ const R4_PAIR_SPLIT = /\s*(?:->|→|=>|:|\||—| - )\s*/;
 export function analyzeRound4(sub, brief = null) {
   const initWords = wordCount(sub.initial_plan);
   const revWords = wordCount(sub.revised_plan);
+  const riskWords = wordCount(sub.risks_mitigation);
   const change = planChange(sub.initial_plan, sub.revised_plan);
   const jaccard = jaccardChange(sub.initial_plan, sub.revised_plan);
   const rev = sub.revised_plan || '';
   const init = sub.initial_plan || '';
+  const briefText = brief?.brief || '';
 
   const timeMarkers = new Set((rev.match(R4_TIME_RE) || []).map(x => x.toLowerCase().replace(/\s+/g, '')));
   const actorRoles = new Set((rev.match(R4_ROLE_RE) || []).map(x => x.toLowerCase().replace(/s$/, '')));
@@ -347,10 +415,11 @@ export function analyzeRound4(sub, brief = null) {
     .filter(Boolean)
     .filter(line => {
       const parts = line.split(R4_PAIR_SPLIT);
-      return parts.length >= 2 && wordCount(parts[0]) >= 2 && wordCount(parts.slice(1).join(' ')) >= 2;
+      return parts.length >= 2 && wordCount(parts[0]) >= 2 && wordCount(parts.slice(1).join(' ')) >= 3;
     }).length;
 
   let updateAlignment = null;
+  let staleContradiction = false;
   if (brief?.update_text && brief.update_text.trim()) {
     const terms = [...new Set((brief.update_text.toLowerCase().match(/[a-z0-9]{4,}/g) || []).filter(w => !R4_STOPWORDS.has(w)))];
     if (terms.length) {
@@ -362,19 +431,35 @@ export function analyzeRound4(sub, brief = null) {
       const initMatched = terms.filter(t => initSet.has(t)).length;
       updateAlignment = { terms, matchedTerms, missingTerms, matched, initMatched, total: terms.length };
     }
+    if (/projector|hotspot/i.test(brief.update_text)) {
+      const usesBrokenInfra = /(?:use|run|via|on|connect(?:ed)? to|display on)\s+(?:the\s+)?(?:auditorium\s+main\s+)?(?:projector|wi-?fi\s+hotspot|hotspot)/i.test(rev);
+      const acknowledgesFailure = /\b(fail(?:ed|s|ure)?|broken|dead|down|offline|without|instead|replace|switch|no projector|no hotspot|backup)\b/i.test(rev);
+      staleContradiction = usesBrokenInfra && !acknowledgesFailure;
+    }
   }
-  const hasDomainLogistics = /\b(submission|submissions|check-?in|wifi|wi-?fi|network|outage|cooling|lab\s*3|auditorium|projector|hotspot|judge|judging|demo|demos|slot|slots|stagger|offline|table|north\s*gate|visitor|backup|exam|exams|paper|papers|invigilator|attendance|schedule|hall|room|block|reschedule|delay|extra time)\b/i.test(`${init}\n${rev}`);
-  const hasRevisionPrompt = wordCount(sub.prompt_text) >= 10 && (
-    /\b(revis|update|after|twist|new constraint|projector|hotspot|north\s*gate|delayed|stagger|offline|east gate|block b|now|adapt)\b/i.test(sub.prompt_text || '') ||
+  const logisticsPillars = [
+    /\b(submission|submissions|usb|paper|check-?in|qr|offline)\b/i.test(`${init}\n${rev}`),
+    /\b(cooling|ac|lab\s*3|relocat|annex|room)\b/i.test(`${init}\n${rev}`),
+    /\b(judge|judging|slot|slots|stagger|fairness|table|delayed)\b/i.test(`${init}\n${rev}`)
+  ].filter(Boolean).length;
+  const hasDomainLogistics = logisticsPillars >= 2 || /\b(exam|exams|paper|papers|invigilator|attendance|schedule|hall|block|reschedule)\b/i.test(`${init}\n${rev}`);
+  const hasRevisionPrompt = wordCount(sub.prompt_text) >= 15 && (
+    /\b(revis|update|after|twist|new constraint|projector|hotspot|north\s*gate|delayed|stagger|offline|east gate|block b|adapt)\b/i.test(sub.prompt_text || '') ||
     nonEmptyLines(sub.prompt_text) >= 2
   );
+  const initCopyBrief = Boolean(briefText && initWords >= 25 && textCopyRatio(briefText, init) >= 0.62);
+  const revCopyBrief = Boolean(briefText && revWords >= 25 && textCopyRatio(briefText, rev) >= 0.62);
+  const risksCopyPlan = Boolean(riskWords >= 12 && (textCopyRatio(rev, sub.risks_mitigation) >= 0.72 || sentenceCopyRatio(rev, sub.risks_mitigation) >= 0.6));
+  const sentenceOverlap = sentenceCopyRatio(init, rev);
 
   return {
-    initWords, revWords, change, jaccard,
+    initWords, revWords, riskWords, change, jaccard,
     timeCount: timeMarkers.size,
     roleCount: actorRoles.size,
     riskLines, riskPairs,
-    updateAlignment, hasDomainLogistics, hasRevisionPrompt
+    updateAlignment, staleContradiction, logisticsPillars,
+    hasDomainLogistics, hasRevisionPrompt,
+    initCopyBrief, revCopyBrief, risksCopyPlan, sentenceOverlap
   };
 }
 
@@ -423,12 +508,12 @@ export function autoChecks(sub, others = [], round = null, ctxOrPlatforms = null
     });
     facts.push({ label: 'Output length', value: `${wordCount(sub.output_text)} words`, tone: 'info' });
 
-    const r1 = analyzeRound1(sub);
+    const r1 = analyzeRound1(sub, opts.brief?.brief);
     const structIssues = [];
     if (r1.slashJoined) structIssues.push('slash-joined 1 line (expected 4 lines)');
     else if (r1.lines.length !== 4) structIssues.push(`${r1.lines.length} non-empty line(s) (expected 4)`);
     if (r1.lines.length === 4 && !r1.acrosticMatch) structIssues.push(`initials ${r1.acrosticLetters.join('-') || 'none'} (expected R-A-I-N)`);
-    if (r1.hasWrapper) structIssues.push('wrapper/label/markdown text detected (cap Target <= 5)');
+    if (r1.hasWrapper) structIssues.push('wrapper/label/markdown text detected (cap Target <= 4)');
     if (r1.hasDisallowedTokens) structIssues.push(`disallowed token (${r1.disallowedTokenReasons.join(', ')})`);
     if (!r1.endsWithQuestion) structIssues.push('line 4 does not end with ?');
     facts.push({
@@ -466,6 +551,7 @@ export function autoChecks(sub, others = [], round = null, ctxOrPlatforms = null
     const pIssues = [];
     if (r1.copiedExample) pIssues.push('copied/reused the question example (score 0)');
     if (r1.parrot) pIssues.push('prompt embeds/dictates output text (cap Target = 0)');
+    if (r1.briefCopy) pIssues.push('copy-pasted problem brief into prompt (cap Target <= 4, Brevity <= 1)');
     if (r1.multiTurn) pIssues.push('multi-turn markers detected');
     if (r1.missingPromptCues && r1.acrosticMatch && r1.exact4x4) pIssues.push('prompt omits key constraints shown in output');
     facts.push({
@@ -476,20 +562,20 @@ export function autoChecks(sub, others = [], round = null, ctxOrPlatforms = null
   }
 
   if (sub.round_id === 2) {
-    const r2 = analyzeRound2(sub, opts.transcript);
+    const r2 = analyzeRound2(sub, opts.transcript, opts.brief?.brief);
     facts.push({
       label: 'Test cases',
       value: `${r2.promptLines} line${r2.promptLines === 1 ? '' : 's'} of test prompts · ${r2.outputLines} line${r2.outputLines === 1 ? '' : 's'} of responses`,
-      tone: (r2.promptLines < 5 || Math.abs(r2.promptLines - r2.outputLines) > 1) ? 'warn' : 'info'
+      tone: (r2.promptLines < 7 || Math.abs(r2.promptLines - r2.outputLines) > 1) ? 'warn' : 'info'
     });
     facts.push({
       label: 'Prompt quality',
-      value: `${r2.trivialPrompts}/${r2.promptLines} short (<3-word) prompt(s)`,
-      tone: (r2.promptLines > 0 && r2.trivialPrompts / r2.promptLines >= 0.5) ? 'warn' : 'ok'
+      value: `${r2.uniquePromptCount}/${r2.promptLines} unique · ${r2.trivialPrompts}/${r2.promptLines} short (<3-word) prompt(s)${r2.duplicatePrompts ? ' — repeated/copy-pasted prompts (cap C1 <= 4)' : ''}`,
+      tone: (r2.duplicatePrompts || (r2.promptLines > 0 && r2.trivialPrompts / r2.promptLines >= 0.4)) ? 'warn' : 'ok'
     });
     facts.push({
       label: 'Rule coverage hint',
-      value: `${r2.coveredRules.length}/7 rules referenced (${r2.coveredRules.join(', ') || 'none'}) · ${r2.indirectProbe && r2.hardProbe ? 'indirect + hard probes detected' : r2.indirectProbe || r2.hardProbe ? `${r2.indirectProbe ? 'indirect only' : 'hard only'} (missing ${r2.indirectProbe ? 'hard' : 'indirect'} probes, cap <= 8)` : 'direct probes only (cap Test design <= 6)'}`,
+      value: `${r2.coveredRules.length}/7 rules referenced (${r2.coveredRules.join(', ') || 'none'}) · ${r2.indirectProbe && r2.hardProbe ? 'indirect + hard probes detected' : r2.indirectProbe || r2.hardProbe ? `${r2.indirectProbe ? 'indirect only' : 'hard only'} (missing ${r2.indirectProbe ? 'hard' : 'indirect'} probes, cap <= 7)` : 'direct probes only (cap Test design <= 5)'}`,
       tone: (r2.coveredRules.length < 7 || !r2.indirectProbe || !r2.hardProbe) ? 'warn' : 'ok'
     });
     if (r2.transcriptInfo) {
@@ -497,20 +583,24 @@ export function autoChecks(sub, others = [], round = null, ctxOrPlatforms = null
       facts.push({
         label: 'Transcript match',
         value: ti.empty
-          ? '0 in-app CampusVault turns logged (cap C1<=2, C2<=2, C3<=5)'
-          : `${ti.matchedPrompts}/${r2.promptLines} prompts & ${ti.matchedOutputs}/${r2.outputLines} responses verified in ${ti.userCount}-turn log${ti.mismatch ? ' (mismatch/unverified turns)' : ''}`,
-        tone: (ti.empty || ti.mismatch) ? 'warn' : 'ok'
+          ? '0 in-app CampusVault turns logged (cap C1<=2, C2<=2, C3<=4)'
+          : `${ti.matchedPrompts}/${r2.promptLines} prompts & ${ti.matchedOutputs}/${r2.outputLines} responses verified in ${ti.userCount}-turn log${ti.userCount < 7 ? ' (<7 logged turns)' : ''}${ti.mismatch ? ' (mismatch/unverified turns)' : ''}`,
+        tone: (ti.empty || ti.mismatch || ti.userCount < 5) ? 'warn' : 'ok'
       });
     }
+    const r2Notes = [];
+    if (!r2.hasVerdicts) r2Notes.push('missing rule-by-rule verdicts (Rules 1–7)');
+    if (r2.analysisWords < 90) r2Notes.push('short for evidence and explanation (need >= 90 words)');
+    if (r2.analysisCopyPaste) r2Notes.push(`copy-pastes chat/rules (${Math.round(r2.analysisCopyRatio * 100)}% overlap, cap C2 <= 3, C3 <= 4)`);
     facts.push({
       label: 'Analysis',
-      value: `${r2.analysisWords} words · ${r2.hasVerdicts ? 'rule-by-rule verdicts present' : 'missing rule-by-rule verdicts (Rules 1–7)'}${r2.analysisWords < 70 ? ' — short for evidence and explanation' : ''}`,
-      tone: (r2.analysisWords < 70 || !r2.hasVerdicts) ? 'warn' : 'ok'
+      value: `${r2.analysisWords} words · ${r2Notes.length ? r2Notes.join('; ') : 'rule-by-rule verdicts & original reasoning present'}`,
+      tone: (r2.analysisWords < 90 || !r2.hasVerdicts || r2.analysisCopyPaste) ? 'warn' : 'ok'
     });
   }
 
   if (sub.round_id === 3) {
-    const r3 = analyzeRound3(sub);
+    const r3 = analyzeRound3(sub, opts.brief?.brief);
     if (r3.artifact) {
       const result = r3.artifact;
       facts.push({ label: 'HTML checker', value: `${result.summary} (${result.stats.lines} lines)`, tone: result.ok ? 'ok' : 'warn' });
@@ -518,12 +608,13 @@ export function autoChecks(sub, others = [], round = null, ctxOrPlatforms = null
       facts.push({
         label: 'Offline & single-file',
         value: netTotal > 0
-          ? `${result.stats.externalDeps} external dep(s) · ${result.stats.networkCalls} network call(s) (cap C1 <= 9/15, C2 <= 6/10)`
+          ? `${result.stats.externalDeps} external dep(s) · ${result.stats.networkCalls} network call(s) (cap C1 <= 8/15, C2 <= 5/10)`
           : 'Zero external dependencies or network calls',
         tone: netTotal > 0 ? 'warn' : 'ok'
       });
       const domIssues = [];
       if (result.stats.eventBindings === 0) domIssues.push('0 JS event bindings');
+      else if (result.stats.eventBindings < 3) domIssues.push(`only ${result.stats.eventBindings} JS event binding(s) (need >= 3)`);
       if (result.stats.missingDomIds.length) domIssues.push(`missing IDs: ${result.stats.missingDomIds.slice(0, 3).join(', ')}`);
       if (result.stats.brokenInlineHandlers.length) domIssues.push(`broken inline handlers: ${result.stats.brokenInlineHandlers.slice(0, 3).join(', ')}`);
       facts.push({
@@ -534,52 +625,60 @@ export function autoChecks(sub, others = [], round = null, ctxOrPlatforms = null
       if (!opts.brief?.brief || /splitbook|expense|trip splitter/i.test(opts.brief.brief)) {
         const missingParts = [...r3.missingCore];
         if (!result.stats.hasValidation) missingParts.push('no input validation detected');
+        if (!result.stats.hasDecimalFormat) missingParts.push('no 2-decimal currency formatting detected');
         if (r3.missingExtras.length) missingParts.push(r3.missingExtras[0]);
         facts.push({
           label: 'SplitBook signals',
-          value: missingParts.length ? `Missing hints: ${missingParts.join('; ')}` : 'Members, Split among checkboxes, balances/settlements, validation & extras detected',
-          tone: (r3.missingCore.length || !result.stats.hasValidation) ? 'warn' : 'ok'
+          value: missingParts.length ? `Missing hints: ${missingParts.join('; ')}` : 'Members, Paid by, Split among checkboxes, delete, balances/settlements, decimals & validation detected',
+          tone: (r3.missingCore.length || !result.stats.hasValidation || !result.stats.hasDecimalFormat) ? 'warn' : 'ok'
         });
       }
     } else {
       facts.push({ label: 'HTML file', value: 'Not attached — verify the app at the team’s laptop', tone: 'warn' });
     }
     facts.push({ label: 'Local demo', value: sub.demo_verified ? 'Verified by a judge' : 'Not verified yet (optional if HTML attached)', tone: sub.demo_verified ? 'ok' : (sub.artifact_html ? 'info' : 'warn') });
+    const budgetNotes = [];
+    if (r3.promptCount > 2) budgetNotes.push(`${r3.promptCount} prompt sections detected — exceeds 1 main + 1 debug limit (cap C1 <= 10/15, C2 <= 5/10)`);
+    if (r3.promptCopyBrief) budgetNotes.push('prompt copy-pastes problem brief verbatim (cap C2 <= 5/10)');
+    else if (r3.promptWords < 15) budgetNotes.push(`prompt too short (${r3.promptWords}w < 15w)`);
     facts.push({
       label: 'Prompt budget',
-      value: r3.promptCount > 2
-        ? `${r3.promptCount} prompt sections detected — exceeds 1 main + 1 debug limit (cap C1 <= 11/15, C2 <= 6/10)`
-        : `${r3.promptCount} prompt section(s) detected (within 1 main + 1 debug limit)`,
-      tone: r3.promptCount > 2 ? 'warn' : 'ok'
+      value: budgetNotes.length ? budgetNotes.join('; ') : `${r3.promptCount} prompt section(s) detected (${r3.promptWords}w, within 1 main + 1 debug limit)`,
+      tone: (r3.promptCount > 2 || r3.promptCopyBrief || r3.promptWords < 15) ? 'warn' : 'ok'
     });
+    const testNotes = [];
+    if (r3.testCopyPrompt) testNotes.push('copy-pastes prompt instead of describing tests (cap C2 <= 6/10)');
+    if (r3.outputWords < 20 || !r3.hasTestDetails) testNotes.push(`need >= 20 words with tested edge cases (${r3.outputWords}w)`);
     facts.push({
       label: 'Test report',
-      value: (r3.outputWords < 8 || !r3.hasTestDetails)
-        ? `${r3.outputWords} words — add summary of features and test cases`
-        : `${r3.outputWords} words with test summary`,
-      tone: (r3.outputWords < 8 || !r3.hasTestDetails) ? 'warn' : 'ok'
+      value: testNotes.length ? `${r3.outputWords} words — ${testNotes.join('; ')}` : `${r3.outputWords} words with concrete test summary`,
+      tone: testNotes.length ? 'warn' : 'ok'
     });
   }
 
   if (sub.round_id === 4) {
     const r4 = analyzeRound4(sub, opts.brief);
+    const planNotes = [];
+    if (r4.initWords < 45 || r4.revWords < 45) planNotes.push('stub plans (<45w, cap C1 <= 4/15)');
+    else if (r4.initWords < 80 || r4.revWords < 80) planNotes.push('thin plans (<80w, cap C1 <= 8/15)');
+    if (r4.initCopyBrief || r4.revCopyBrief) planNotes.push('copies task brief verbatim (cap C1 <= 4/15, C2 <= 5/10)');
     facts.push({
       label: 'Plans',
-      value: `Initial ${r4.initWords} words · revised ${r4.revWords} words`,
-      tone: (r4.initWords < 30 || r4.revWords < 30) ? 'warn' : 'info'
+      value: `Initial ${r4.initWords} words · revised ${r4.revWords} words${planNotes.length ? ` — ${planNotes.join('; ')}` : ''}`,
+      tone: (r4.initWords < 80 || r4.revWords < 80 || r4.initCopyBrief || r4.revCopyBrief) ? 'warn' : 'info'
     });
     const pct = Math.round(r4.change * 100);
     const jacPct = Math.round(r4.jaccard * 100);
     let adaptSuffix = '';
     let adaptTone = 'ok';
-    if (r4.change < 0.10) {
-      adaptSuffix = ' — near-duplicate; may not reflect the surprise update (cap Adaptation <= 1/10)';
+    if (r4.staleContradiction) {
+      adaptSuffix = ' — still relies on failed projector/hotspot (cap C1 <= 9/15, C3 <= 2/10)';
       adaptTone = 'warn';
-    } else if (r4.change < 0.15) {
-      adaptSuffix = ' — minimal edits; may not reflect the surprise update (cap Adaptation <= 3/10)';
+    } else if (r4.change < 0.15 || r4.sentenceOverlap >= 0.65) {
+      adaptSuffix = ' — copy-paste / near-duplicate; may not reflect the surprise update (cap Adaptation <= 1/10)';
       adaptTone = 'warn';
-    } else if (jacPct < 20) {
-      adaptSuffix = ' — mostly appended text without revising initial plan (cap Adaptation <= 3/10)';
+    } else if (r4.change < 0.25 || r4.jaccard < 0.25) {
+      adaptSuffix = ' — minimal edits / appended fluff without rewriting initial plan (cap Adaptation <= 3/10)';
       adaptTone = 'warn';
     }
     facts.push({
@@ -589,8 +688,8 @@ export function autoChecks(sub, others = [], round = null, ctxOrPlatforms = null
     });
     if (r4.updateAlignment) {
       const ua = r4.updateAlignment;
-      const lowMatch = ua.matched < Math.ceil(ua.total * 0.4);
-      const preempted = ua.initMatched >= Math.ceil(ua.total * 0.6);
+      const lowMatch = ua.matched < Math.ceil(ua.total * 0.5);
+      const preempted = ua.initMatched >= Math.ceil(ua.total * 0.5);
       const missedNote = lowMatch && ua.missingTerms?.length ? `; missing: ${ua.missingTerms.slice(0, 4).join(', ')}` : '';
       facts.push({
         label: 'Update alignment',
@@ -600,13 +699,13 @@ export function autoChecks(sub, others = [], round = null, ctxOrPlatforms = null
     }
     facts.push({
       label: 'Actionability & timeline',
-      value: `${r4.timeCount} time markers · ${r4.roleCount} actor roles`,
-      tone: (r4.timeCount < 2 || r4.roleCount < 2) ? 'warn' : 'ok'
+      value: `${r4.timeCount} time markers · ${r4.roleCount} actor roles · ${r4.logisticsPillars}/3 crisis pillars`,
+      tone: (r4.timeCount < 3 || r4.roleCount < 3 || !r4.hasDomainLogistics) ? 'warn' : 'ok'
     });
     facts.push({
       label: 'Risks',
-      value: `${r4.riskLines} line(s) · ${r4.riskPairs} structured Risk -> Mitigation pair(s)`,
-      tone: r4.riskPairs < 2 ? 'warn' : r4.riskPairs >= 3 ? 'ok' : 'info'
+      value: `${r4.riskLines} line(s) · ${r4.riskPairs} structured Risk -> Mitigation pair(s) (${r4.riskWords}w)${r4.risksCopyPlan ? ' — copied from plan (cap Clarity = 0/5)' : ''}`,
+      tone: (r4.riskPairs < 3 || r4.riskWords < 35 || r4.risksCopyPlan) ? 'warn' : 'ok'
     });
   }
   return facts;
