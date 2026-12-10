@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { computeTimerClock, missingTeamsForRound, resolveProjectorState } from '../../src/lib/projectorState.js';
+import { computeTimerClock, missingTeamsForRound, resolveProjectorState, ROUND_4_DRAFT_KEY, readRound4TwistDraft } from '../../src/lib/projectorState.js';
 import { readProjectorSyncState, writeProjectorSyncState } from '../../src/lib/projectorChannel.js';
 import { createProjectorAudio } from '../../src/lib/projectorAudio.js';
 
@@ -414,6 +414,34 @@ test('projector Round 1 rules keep restricted word list hidden from the big scre
   assert.doesNotMatch(prepMatch[1], /R-A-I-N|CampusVault|SplitBook|Tech-Fest/i);
   assert.doesNotMatch(prepMatch[1], /\b(?:surprise|twist|mid-round|revised plan)\b/i);
   assert.doesNotMatch(m[1], /\b(?:surprise|twist|mid-round|revised plan)\b/i);
+});
+
+test('readRound4TwistDraft and readProjectorSyncState purge retired Flood/Block B twist drafts', () => {
+  const store = new Map([
+    [
+      ROUND_4_DRAFT_KEY,
+      'East Gate is now flooded too and power is out in Block B exam halls. Reroute entry via North Gate, relocate Block B exams, and update your 3-hour plan.'
+    ]
+  ]);
+  const mockStorage = {
+    getItem: (k) => (store.has(k) ? store.get(k) : null),
+    setItem: (k, v) => { store.set(k, String(v)); },
+    removeItem: (k) => { store.delete(k); }
+  };
+  assert.equal(readRound4TwistDraft(mockStorage), '');
+  assert.equal(store.has(ROUND_4_DRAFT_KEY), false);
+
+  const t0 = 100000;
+  writeProjectorSyncState(
+    { redAlert: { text: 'East Gate is now flooded too and Block B exam halls lost power.', at: t0, expiresAt: t0 + 10000 } },
+    mockStorage,
+    t0
+  );
+  const hydrated = readProjectorSyncState(mockStorage, t0 + 1000);
+  assert.equal(hydrated.redAlert, null);
+
+  mockStorage.setItem(ROUND_4_DRAFT_KEY, 'Custom Tech-Fest update');
+  assert.equal(readRound4TwistDraft(mockStorage), 'Custom Tech-Fest update');
 });
 
 

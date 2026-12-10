@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { ROUNDS } from '../data';
+import { ROUNDS, DEFAULT_ROUND_4_UPDATE } from '../data';
 import { LimelightNav } from '../components/ui/LimelightNav';
 import { Stage } from '../components/Stage';
 import { createProjectorAudio } from '../lib/projectorAudio';
@@ -9,7 +9,7 @@ import {
   subscribeProjectorSyncStorage,
   writeProjectorSyncState
 } from '../lib/projectorChannel';
-import { computeTimerClock, resolveProjectorState, ROUND_4_DRAFT_KEY } from '../lib/projectorState';
+import { computeTimerClock, resolveProjectorState, readRound4TwistDraft, isRetiredRound4Twist } from '../lib/projectorState';
 import { isRoundAccepting, isRoundClosed } from '../lib/rules';
 import { serverNow } from '../lib/clock';
 import {
@@ -1011,12 +1011,10 @@ export function ProjectorControl({ ctx }) {
   const resolveAlertText = useCallback(() => {
     if (customAlertText.trim()) return customAlertText.trim();
     const liveTwist = ctx.briefFor(4)?.update_text;
-    if (liveTwist && liveTwist.trim()) return liveTwist.trim();
-    try {
-      const draft = globalThis.localStorage?.getItem(ROUND_4_DRAFT_KEY);
-      if (draft && draft.trim()) return draft.trim();
-    } catch { /* ignore */ }
-    return '';
+    if (liveTwist && liveTwist.trim() && !isRetiredRound4Twist(liveTwist)) return liveTwist.trim();
+    const draft = readRound4TwistDraft();
+    if (draft && draft.trim()) return draft.trim();
+    return DEFAULT_ROUND_4_UPDATE;
   }, [ctx, customAlertText]);
 
   const handleRedAlert = useCallback(() => {
@@ -1027,7 +1025,7 @@ export function ProjectorControl({ ctx }) {
       return;
     }
     const twist = resolveAlertText();
-    const alertText = twist || 'Check your team portal immediately — a new constraint has been released for Round 4!';
+    const alertText = twist || DEFAULT_ROUND_4_UPDATE;
     const nowTs = serverNow();
     window.clearTimeout(alertPreviewTimerRef.current);
     setPreviewAlert(alertText);

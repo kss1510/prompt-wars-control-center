@@ -22,4 +22,15 @@ update public.round_judge_notes
      'Default twist if host used standard update: East Gate is also flooded and power is out in Block B. Always evaluate Criterion 3 strictly against SURPRISE UPDATE RELEASED DURING THE ROUND when present (do not invent a twist if none was released). Enforce AUTOMATIC CHECKS caps strictly: C1 (15) <=8 if <2 time markers or <2 actor roles in revised plan, <=4 if stub (<30 words) or contradictory; C2 (10) -2 (cap <=7) if chat_url missing/root/mismatches declared platform, -2 if prompt_text <10 words or lacks revision prompt, <=5 if exam-day rules ignored; C3 (10) <=1 if planChange <10% or contradicts update, <=3 if planChange <15% or Jaccard change <20%, <=5 if <40% of update keywords addressed or >=60% pre-empted in initial plan; C4 (5) <=2 if <2 structured Risk->Mitigation pairs, <=3 if <2 time markers.'
    );
 
+update public.round_briefs
+   set update_text = null,
+       update_released_at = null,
+       updated_at = now()
+ where round_id = 4
+   and (
+     update_text ilike '%east gate%flood%'
+     or update_text ilike '%block b%exam%'
+     or update_text ilike '%relocate block b%'
+   );
+
 commit;

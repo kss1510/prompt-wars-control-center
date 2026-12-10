@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { AnimatePresence, motion } from 'framer-motion';
-import { DEFAULT_ROUND_TASKS, MAX_TOTAL, ROUNDS } from '../data';
+import { DEFAULT_ROUND_4_UPDATE, DEFAULT_ROUND_TASKS, MAX_TOTAL, ROUNDS } from '../data';
 import { createProjectorAudio } from '../lib/projectorAudio';
 import {
   openProjectorChannel,
@@ -9,7 +9,7 @@ import {
   subscribeProjectorSyncStorage,
   writeProjectorSyncState
 } from '../lib/projectorChannel';
-import { computeTimerClock, resolveProjectorState, ROUND_4_DRAFT_KEY, VALID_VIEWS, writeProjectorView } from '../lib/projectorState';
+import { computeTimerClock, resolveProjectorState, readRound4TwistDraft, isRetiredRound4Twist, VALID_VIEWS, writeProjectorView } from '../lib/projectorState';
 import { isRoundAccepting } from '../lib/rules';
 import { useWakeLock } from '../lib/wakeLock';
 import { serverNow } from '../lib/clock';
@@ -516,12 +516,12 @@ export function Stage({
 
   const getTwistText = useCallback((customText?: string | null) => {
     if (customText && String(customText).trim()) return String(customText).trim();
-    if (r4Brief?.update_text && String(r4Brief.update_text).trim()) return r4Brief.update_text.trim();
-    try {
-      const draft = globalThis.localStorage?.getItem(ROUND_4_DRAFT_KEY);
-      if (draft && draft.trim()) return draft.trim();
-    } catch { /* ignore */ }
-    return 'Check your team portal immediately — a new constraint has been released for Round 4!';
+    if (r4Brief?.update_text && String(r4Brief.update_text).trim() && !isRetiredRound4Twist(r4Brief.update_text)) {
+      return r4Brief.update_text.trim();
+    }
+    const draft = readRound4TwistDraft();
+    if (draft && draft.trim()) return draft.trim();
+    return DEFAULT_ROUND_4_UPDATE;
   }, [r4Brief?.update_text]);
 
   const releaseAudioEl = (ref: React.MutableRefObject<HTMLAudioElement | null>, fadeMs = 800) => {

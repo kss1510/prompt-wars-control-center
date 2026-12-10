@@ -2,7 +2,7 @@ import React, { useEffect, useState } from 'react';
 import { ROUNDS, DEFAULT_ROUND_4_UPDATE, roundFieldLabel } from '../data';
 import { canViewRubric, eventTiming } from '../lib/rules';
 import { serverNow, useDeadlineTick } from '../lib/clock';
-import { missingTeamsForRound, ROUND_4_DRAFT_KEY } from '../lib/projectorState';
+import { missingTeamsForRound, ROUND_4_DRAFT_KEY, readRound4TwistDraft, isRetiredRound4Twist } from '../lib/projectorState';
 import { PageHead, RoundState, Field, fmtTime } from '../components/ui';
 import { ArrowCounterClockwise, ChatCircleDots, Clock, FloppyDisk, Laptop, Megaphone, Play, Plus, ShieldCheck, Stop } from '@phosphor-icons/react';
 
@@ -129,12 +129,10 @@ function RoundControls({ctx,round,brief}){
 }
 
 function readR4Draft(brief){
-  if(brief?.update_released_at&&brief?.update_text) return {text:brief.update_text,hasDraft:false,isPreset:false};
-  try {
-    const saved=globalThis.localStorage?.getItem(ROUND_4_DRAFT_KEY);
-    if(saved!==null&&saved!==undefined&&saved.length>0) return {text:saved,hasDraft:true,isPreset:false};
-  } catch { /* ignore */ }
-  if(brief?.update_text) return {text:brief.update_text,hasDraft:false,isPreset:false};
+  if(brief?.update_released_at&&brief?.update_text&&!isRetiredRound4Twist(brief.update_text)) return {text:brief.update_text,hasDraft:false,isPreset:false};
+  const saved=readRound4TwistDraft();
+  if(saved.length>0) return {text:saved,hasDraft:true,isPreset:false};
+  if(brief?.update_text&&!isRetiredRound4Twist(brief.update_text)) return {text:brief.update_text,hasDraft:false,isPreset:false};
   return {text:DEFAULT_ROUND_4_UPDATE,hasDraft:false,isPreset:true};
 }
 

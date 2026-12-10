@@ -1,6 +1,25 @@
 import { isRoundAccepting, isRoundClosed } from './rules.js';
 
 export const ROUND_4_DRAFT_KEY = 'pw-round4-twist-draft';
+const RETIRED_R4_TWIST_RE = /\b(?:east\s+gate(?:\s+is)?(?:\s+now)?\s+flooded|block\s*b\s+exam(?:\s+hall)?s?|relocate\s+block\s*b)\b/i;
+
+export function isRetiredRound4Twist(text) {
+  return typeof text === 'string' && RETIRED_R4_TWIST_RE.test(text);
+}
+
+export function readRound4TwistDraft(storage = globalThis.localStorage) {
+  try {
+    const saved = storage?.getItem?.(ROUND_4_DRAFT_KEY);
+    if (!saved || !saved.trim()) return '';
+    if (isRetiredRound4Twist(saved)) {
+      storage?.removeItem?.(ROUND_4_DRAFT_KEY);
+      return '';
+    }
+    return saved;
+  } catch {
+    return '';
+  }
+}
 export const PROJECTOR_VIEW_KEY = 'pw-projector-view';
 export const PROJECTOR_VOL_KEY = 'pw-projector-vol';
 export const VALID_VIEWS = ['auto', 'timer', 'leaderboard', 'suspense'];

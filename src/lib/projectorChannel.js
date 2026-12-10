@@ -1,3 +1,5 @@
+import { isRetiredRound4Twist } from './projectorState.js';
+
 export const PROJECTOR_CHANNEL_NAME = 'prompt-wars-projector-sync';
 export const PROJECTOR_SYNC_KEY = 'pw-projector-sync-v1';
 
@@ -47,9 +49,10 @@ export function readProjectorSyncState(storage = globalThis.localStorage, now = 
     if (!raw) return { ...DEFAULT_PROJECTOR_SYNC_STATE };
     const parsed = JSON.parse(raw);
     if (!parsed || typeof parsed !== 'object') return { ...DEFAULT_PROJECTOR_SYNC_STATE };
-    const alert = parsed.redAlert && (!parsed.redAlert.expiresAt || parsed.redAlert.expiresAt > now)
+    const rawAlert = parsed.redAlert && (!parsed.redAlert.expiresAt || parsed.redAlert.expiresAt > now)
       ? parsed.redAlert
       : null;
+    const alert = rawAlert && isRetiredRound4Twist(rawAlert.text) ? null : rawAlert;
     const vol = Number.isFinite(Number(parsed.volume))
       ? Math.max(0, Math.min(1, Number(parsed.volume)))
       : DEFAULT_PROJECTOR_SYNC_STATE.volume;
