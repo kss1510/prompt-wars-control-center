@@ -801,6 +801,36 @@ test('projector control syncs timer with rounds, controls live rounds, and drive
   await page.getByRole('button', { name: 'Toggle Winner Reveal on projector stage (W)' }).click();
   await expect(stagePage.getByTestId('projector-winner-reveal')).toHaveCount(0);
 
+  // Switch stage to Leaderboard and verify classic aligned columns (# / TEAM / R1..R4 / TOTAL).
+  await page.getByRole('tab', { name: 'Leaderboard' }).click();
+  const lb = stagePage.getByTestId('projector-leaderboard');
+  await expect(lb).toContainText('TEAM');
+  for (const label of ['R1', 'R2', 'R3', 'R4', 'TOTAL']) {
+    await expect(lb).toContainText(label);
+  }
+  const colsAligned = await lb.evaluate((root) => {
+    const headers = [...root.querySelectorAll('.stage-col-num')];
+    const rowCells = [...(root.querySelector('.stage-board-row')?.querySelectorAll('.stage-round-cell') || [])];
+    const rankHead = root.querySelector('.stage-col-rank')?.getBoundingClientRect();
+    const rankCell = root.querySelector('.stage-rank')?.getBoundingClientRect();
+    const totalHead = root.querySelector('.stage-col-total')?.getBoundingClientRect();
+    const totalCell = root.querySelector('.stage-score-col')?.getBoundingClientRect();
+    if (headers.length !== 4 || rowCells.length !== 4 || !rankHead || !rankCell || !totalHead || !totalCell) return false;
+    const roundOk = headers.every((h, i) => {
+      const hr = h.getBoundingClientRect();
+      const cr = rowCells[i].getBoundingClientRect();
+      return Math.abs((hr.left + hr.width / 2) - (cr.left + cr.width / 2)) < 2;
+    });
+    return roundOk
+      && Math.abs(rankHead.left - rankCell.left) < 2
+      && Math.abs(totalHead.right - totalCell.right) < 2;
+  });
+  expect(colsAligned).toBe(true);
+
+  // Suspense view uses the classic centered reveal-soon lock card rather than team rows.
+  await page.getByRole('tab', { name: 'Suspense' }).click();
+  await expect(stagePage.getByTestId('projector-suspense')).toContainText('FINAL REVEAL SOON');
+
   await stagePage.close();
 });
 

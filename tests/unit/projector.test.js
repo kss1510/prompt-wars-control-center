@@ -444,4 +444,20 @@ test('readRound4TwistDraft and readProjectorSyncState purge retired Flood/Block 
   assert.equal(readRound4TwistDraft(mockStorage), 'Custom Tech-Fest update');
 });
 
+test('projector leaderboard renders classic # / TEAM / R1-R4 / TOTAL cards with shared aligned grid', async () => {
+  const { readFile } = await import('node:fs/promises');
+  const stageSrc = await readFile(new URL('../../src/components/Stage.tsx', import.meta.url), 'utf8');
+  const cssSrc = await readFile(new URL('../../src/styles.css', import.meta.url), 'utf8');
+  assert.match(stageSrc, /stage-board-cols/);
+  assert.match(stageSrc, /stage-col-rank">#<\/span>/);
+  assert.match(stageSrc, /stage-col-team">TEAM<\/span>/);
+  assert.match(stageSrc, /stage-col-total stage-tabular">TOTAL<\/span>/);
+  assert.match(stageSrc, /stage-board-fill/);
+  assert.match(cssSrc, /\.stage-board-cols[\s\S]*grid-template-columns:\s*var\(--board-classic-cols\)/);
+  assert.match(cssSrc, /\.stage-board-row[\s\S]*grid-template-columns:\s*var\(--board-classic-cols\)/);
+  assert.match(cssSrc, /\.stage-board-row\.rank-1/);
+  assert.match(cssSrc, /\.stage-board-row\.rank-2/);
+  assert.match(cssSrc, /\.stage-board-row\.rank-3/);
+});
+
 

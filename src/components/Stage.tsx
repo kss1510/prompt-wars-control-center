@@ -55,8 +55,6 @@ function AnimatedScore({ value, className, fromZero = false }: { value: number; 
   return <b className={className}>{display}</b>;
 }
 
-const ROUND_SEG_SWATCHES = ['#004E7C', '#006BA6', '#0085CA', '#38A8E8'];
-
 const ROUND_PREP_RULES: Record<number, string[]> = {
   1: [
     'Prepare your declared Round 1 AI platform in a fresh 1-message chat.',
@@ -1273,6 +1271,14 @@ export function Stage({
     );
   }, [d.submissions, timerRound?.id]);
 
+  const scoredRoundMap = useMemo(() => {
+    const map = new Map<string, boolean>();
+    for (const row of (d.roundScores || [])) {
+      map.set(`${row.team_id}:${row.round_id}`, Boolean(row.scored));
+    }
+    return map;
+  }, [d.roundScores]);
+
   const defaultAlertFallback = 'Check your team portal immediately — a new constraint has been released for Round 4!';
   const customAlertText = activeAlert?.text && activeAlert.text !== defaultAlertFallback ? activeAlert.text : '';
   const redAlertHeadline = customAlertText || 'ATTENTION';
@@ -2022,29 +2028,25 @@ export function Stage({
                 );
               })()}
 
-              {(state.activeView === 'closed' || state.activeView === 'suspense') && (
+              {state.activeView === 'closed' && (
                 <section
                   className={`stage-lock-view stage-lock-view--blend${lockScreenTeams.length > 7 ? ' is-dense' : ''}`}
-                  data-testid={state.activeView === 'suspense' ? 'projector-suspense' : 'projector-closed'}
+                  data-testid="projector-closed"
                 >
                   <div className="stage-suspense-glow" aria-hidden="true" />
                   <div className="stage-lock-header">
-                    <h1 className="stage-lock-title">
-                      {state.activeView === 'suspense' ? 'STANDINGS LOCKED' : 'ROUND CLOSED'}
-                    </h1>
+                    <h1 className="stage-lock-title">ROUND CLOSED</h1>
                     <div className="stage-lock-meta stage-tabular">
-                      {state.activeView === 'suspense'
-                        ? (state.round4Active ? 'ROUND 4 IN PROGRESS · RESULTS SEALED' : 'HELD FOR FINALE REVEAL')
-                        : state.closedSubsTotal > 0
-                          ? `${state.closedSubsScored} OF ${state.closedSubsTotal} SCORED`
-                          : 'EVALUATING SUBMISSIONS'}
+                      {state.closedSubsTotal > 0
+                        ? `${state.closedSubsScored} OF ${state.closedSubsTotal} SCORED`
+                        : 'EVALUATING SUBMISSIONS'}
                     </div>
                   </div>
 
                   <div className="stage-lock-list">
                     {lockScreenTeams.map((row: any, idx: number) => (
                       <div
-                        key={`${state.activeView}-${row.id}`}
+                        key={`closed-${row.id}`}
                         className={`stage-lock-row${row.isReady ? ' is-ready' : ''}`}
                         style={{ '--stamp-delay': `${idx * 260}ms` } as React.CSSProperties}
                       >
@@ -2066,91 +2068,93 @@ export function Stage({
                 </section>
               )}
 
+              {state.activeView === 'suspense' && (
+                <section className="stage-suspense-view" data-testid="projector-suspense">
+                  <div className="stage-suspense-glow" aria-hidden="true" />
+                  <div className="stage-suspense-center stage-suspense-center--classic">
+                    <span className="stage-suspense-pill">STANDINGS LOCKED</span>
+                    <h1 className="stage-suspense-title">FINAL REVEAL SOON</h1>
+                    <p className="stage-suspense-subline">
+                      {state.round4Active
+                        ? 'ROUND 4 IN PROGRESS · RESULTS SEALED'
+                        : 'FINAL RESULTS & TIE-BREAKS ON STAGE'}
+                    </p>
+                  </div>
+                </section>
+              )}
+
               {state.activeView === 'leaderboard' && (() => {
                 const visibleBoard = board.slice(0, 12);
                 const denseBoard = visibleBoard.length > 7;
                 return (
                   <section
-                    className={`stage-board-view stage-board-view--blend${denseBoard ? ' is-dense' : ''}`}
+                    className={`stage-board-view${denseBoard ? ' is-dense' : ''}`}
                     data-testid="projector-leaderboard"
                   >
-                    <div className="stage-board-glow" aria-hidden="true" />
-
                     {visibleBoard.length > 0 && (
-                      <div className="stage-board-legend" aria-hidden="true">
-                        <div className="stage-board-legend-items">
-                          {ROUNDS.map((r, rIdx) => (
-                            <span key={r.id} className="stage-board-legend-item">
-                              <span
-                                className="stage-board-legend-swatch"
-                                style={{ background: ROUND_SEG_SWATCHES[rIdx] }}
-                              />
-                              <span>R{r.id} ({r.max})</span>
-                            </span>
-                          ))}
-                        </div>
-                        <span className="stage-board-legend-max">OVERALL · MAX {MAX_TOTAL} PTS</span>
+                      <div className="stage-board-cols" aria-hidden="true">
+                        <span className="stage-col-rank">#</span>
+                        <span className="stage-col-team">TEAM</span>
+                        {ROUNDS.map(r => (
+                          <span key={r.id} className="stage-col-num stage-tabular">
+                            R{r.id}
+                          </span>
+                        ))}
+                        <span className="stage-col-total stage-tabular">TOTAL</span>
                       </div>
                     )}
 
-                    <div className="stage-board-list stage-board-list--blend">
-                      {visibleBoard.map((team: any, idx: number) => {
+                    <div className="stage-board-list">
+                      {visibleBoard.map((team: any) => {
                         const total = Number(team.score || 0);
                         const hasPoints = total > 0;
-                        const rankLabel = String(team.rank || idx + 1).padStart(2, '0');
                         const rankTier = hasPoints && Number(team.rank) <= 3 ? `rank-${team.rank}` : 'rank-neutral';
-                        const pctTotal = Math.min(100, Math.max(0, (total / MAX_TOTAL) * 100));
+                        const pct = Math.min(100, Math.max(0, (total / MAX_TOTAL) * 100));
                         const isFlashing = Boolean(flashingTeamIds[String(team.id)]);
                         return (
                           <motion.div
                             key={team.id}
                             layout="position"
                             transition={{ duration: 0.65, ease: CHOREOGRAPHY_EASE }}
-                            className={`stage-board-row stage-board-row--blend ${rankTier}${isFlashing ? ' is-score-flash' : ''}`}
+                            className={`stage-board-row ${rankTier}${isFlashing ? ' is-score-flash' : ''}`}
                           >
-                            <div className="stage-board-rank-num stage-tabular">{rankLabel}</div>
-
-                            <div className="stage-board-team-wrap">
-                              <strong className="stage-board-team-name" title={team.name}>
+                            <div
+                              className="stage-board-fill"
+                              style={{ width: `${pct}%` }}
+                              aria-hidden="true"
+                            />
+                            <div className="stage-rank stage-tabular">
+                              {String(team.rank)}
+                            </div>
+                            <div className="stage-team-col">
+                              <strong className="stage-row-name" title={team.name}>
                                 {team.name}
                               </strong>
                               {team.aheadOn && (
                                 <span className="stage-board-tb-tag">TB R{team.aheadOn}</span>
                               )}
                             </div>
-
-                            <div className="stage-board-race-track">
-                              <div
-                                className="stage-board-race-fill"
-                                style={{
-                                  width: `${pctTotal}%`,
-                                  '--bar-delay': `${idx * 65}ms`
-                                } as React.CSSProperties}
-                              >
-                                {ROUNDS.map((r, rIdx) => {
-                                  const pts = Number(team.rounds?.[r.id] || 0);
-                                  if (pts <= 0 || total <= 0) return null;
-                                  const segPct = (pts / total) * 100;
-                                  return (
-                                    <div
-                                      key={r.id}
-                                      className={`stage-board-race-seg is-r${rIdx + 1}`}
-                                      style={{ width: `${segPct}%` }}
-                                      title={`R${r.id}: ${pts}`}
-                                    />
-                                  );
-                                })}
-                              </div>
-                            </div>
-
-                            <div className="stage-board-score-wrap stage-tabular">
-                              <AnimatedScore value={total} className="stage-board-score-num" />
+                            {ROUNDS.map(r => {
+                              const pts = Number(team.rounds?.[r.id] || 0);
+                              const hasRoundScore = scoredRoundMap.get(`${team.id}:${r.id}`) === true || pts > 0;
+                              return (
+                                <div
+                                  key={r.id}
+                                  className={`stage-round-cell stage-tabular${!hasRoundScore ? ' is-zero' : ''}`}
+                                  title={hasRoundScore ? `Round ${r.id}: ${pts} / ${r.max}` : `Round ${r.id}: unplayed`}
+                                >
+                                  {hasRoundScore ? pts : '—'}
+                                </div>
+                              );
+                            })}
+                            <div className="stage-score-col stage-tabular">
+                              <AnimatedScore value={total} className="stage-score" />
                             </div>
                           </motion.div>
                         );
                       })}
                       {!visibleBoard.length && (
-                        <div className="stage-board-empty">No teams registered yet.</div>
+                        <div className="stage-body stage-empty">No teams registered yet.</div>
                       )}
                     </div>
                   </section>
